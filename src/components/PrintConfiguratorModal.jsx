@@ -119,120 +119,221 @@ export const EVIDENCE_BASED_CITATIONS = {
 };
 
 // ============================================================================
-// 2. SCHEDE METRICHE CONFIGURABILI CON MAPPING RIGOROSO UNITA' DI MISURA
+// 2. CATALOGO GERARCHICO TEST CLINICI -> METRICHE SPECIFICHE -> MODALITA' ARTO
 // ============================================================================
-export const DEFAULT_REPORT_CARDS = [
+export const REPORT_TEST_CATEGORIES = [
   {
-    id: 'card-1',
-    title: 'Single Leg Drop Jump',
-    icon: TrendingDown,
-    citationKey: 'djRsi',
-    selectedParam: 'sl_dj_rsi',
-    parameters: [
-      { id: 'sl_dj_rsi', label: 'Max RSI (m/s o index)' },
-      { id: 'sl_dj_ct', label: 'Contact Time / GCT (ms)' },
-      { id: 'sl_dj_height', label: 'Jump Height / Displacement (cm)' },
-      { id: 'sl_dj_braking', label: 'Braking Force / Landing (N)' }
+    id: 'ISO_QUAD',
+    label: 'ISO Push Quadricipite',
+    iconKey: 'Activity',
+    citationKey: 'lsiQuad',
+    metrics: [
+      { id: 'quad_max_force_lr', label: 'Peak Force (N)', supportsLimb: true },
+      { id: 'quad_force_rel', label: 'Forza Relativa (N/kg)', supportsLimb: true },
+      { id: 'quad_rfd_100', label: 'RFD 100ms (N/s)', supportsLimb: true },
+      { id: 'quad_lsi_pct', label: 'LSI (%)', supportsLimb: false }
     ]
   },
   {
+    id: 'ISO_CURL',
+    label: 'ISO Push Leg Curl (Hamstring)',
+    iconKey: 'Activity',
+    citationKey: 'lsiFlex',
+    metrics: [
+      { id: 'flex_max_force_lr', label: 'Peak Force (N)', supportsLimb: true },
+      { id: 'flex_force_rel', label: 'Forza Relativa (N/kg)', supportsLimb: true },
+      { id: 'hq_ratio_pct', label: 'H/Q Ratio (%)', supportsLimb: true },
+      { id: 'flex_lsi_pct', label: 'LSI (%)', supportsLimb: false }
+    ]
+  },
+  {
+    id: 'CMJ_BILATERALE',
+    label: 'CMJ Bilaterale',
+    iconKey: 'Zap',
+    citationKey: 'cmjRsiMod',
+    metrics: [
+      { id: 'cmj_jump_height', label: 'Altezza Salto (cm)', supportsLimb: false },
+      { id: 'cmj_rsi_mod', label: 'RSImod (m/s)', supportsLimb: false },
+      { id: 'cmj_peak_power_bm', label: 'Peak Power / BM (W/kg)', supportsLimb: false },
+      { id: 'cmj_conc_impulse', label: 'Concentric Impulse SX vs DX (N·s)', supportsLimb: true },
+      { id: 'cmj_rfd_braking', label: 'Eccentric Braking RFD (N/s)', supportsLimb: false }
+    ]
+  },
+  {
+    id: 'SL_CMJ',
+    label: 'Single Leg CMJ (SL CMJ)',
+    iconKey: 'Footprints',
+    citationKey: 'slCmjHeight',
+    metrics: [
+      { id: 'sl_cmj_height', label: 'Altezza Salto (cm)', supportsLimb: true },
+      { id: 'sl_cmj_power', label: 'Peak Power (W)', supportsLimb: true },
+      { id: 'sl_cmj_ecc_impulse', label: 'Eccentric Braking Impulse (N·s)', supportsLimb: true },
+      { id: 'sl_cmj_lsi_height', label: 'LSI Altezza (%)', supportsLimb: false }
+    ]
+  },
+  {
+    id: 'DJ_BILATERALE',
+    label: 'Drop Jump Bilaterale',
+    iconKey: 'TrendingDown',
+    citationKey: 'lsiBrakingImpulse',
+    metrics: [
+      { id: 'dj_rsi_mod', label: 'RSI (m/s)', supportsLimb: false },
+      { id: 'dj_contact_time', label: 'Contact Time / GCT (ms)', supportsLimb: false },
+      { id: 'dj_jump_height', label: 'Jump Height (cm)', supportsLimb: false },
+      { id: 'dj_landing_force', label: 'Peak Landing Force SX vs DX (N)', supportsLimb: true }
+    ]
+  },
+  {
+    id: 'SL_DJ',
+    label: 'Single Leg Drop Jump (SL Drop Jump)',
+    iconKey: 'TrendingDown',
+    citationKey: 'djRsi',
+    metrics: [
+      { id: 'sl_dj_rsi', label: 'RSI (m/s)', supportsLimb: true },
+      { id: 'sl_dj_ct', label: 'Contact Time / GCT (ms)', supportsLimb: true },
+      { id: 'sl_dj_height', label: 'Jump Height (cm)', supportsLimb: true },
+      { id: 'sl_dj_lsi_rsi', label: 'LSI RSI (%)', supportsLimb: false }
+    ]
+  },
+  {
+    id: 'IMTP_HOP',
+    label: 'IMTP & Hop Test',
+    iconKey: 'Zap',
+    citationKey: 'imtpForce',
+    metrics: [
+      { id: 'imtp_peak_force', label: 'IMTP Peak Vertical Force (N)', supportsLimb: false },
+      { id: 'imtp_force_rel', label: 'IMTP Relative Peak Force (N/kg)', supportsLimb: false },
+      { id: 'single_hop_lsi', label: 'Single Hop LSI (%)', supportsLimb: false },
+      { id: 'triple_hop_lsi', label: 'Triple Hop LSI (%)', supportsLimb: false }
+    ]
+  }
+];
+
+const PARAM_LEGACY_ALIAS = {
+  cmj_peak_power: 'cmj_peak_power_bm',
+  cmj_jump_height_m: 'cmj_jump_height',
+  cmj_contraction_time: 'cmj_rsi_mod',
+  cmj_contraction_time_s: 'cmj_rsi_mod',
+  cmj_braking_impulse: 'cmj_conc_impulse',
+  cmj_peak_velocity: 'cmj_peak_power_bm',
+  cmj_depth: 'cmj_jump_height',
+  sl_cmj_rsi: 'sl_cmj_height',
+  sl_cmj_depth: 'sl_cmj_height',
+  sl_cmj_ct: 'sl_cmj_height',
+  dj_conc_impulse: 'dj_landing_force',
+  dj_braking_impulse: 'dj_landing_force',
+  dj_ttpf: 'dj_contact_time',
+  sl_dj_braking: 'sl_dj_rsi'
+};
+
+export function getTestCategoryById(testTypeId) {
+  return REPORT_TEST_CATEGORIES.find((c) => c.id === testTypeId) || REPORT_TEST_CATEGORIES[0];
+}
+
+export function inferTestTypeFromParam(paramId, fallbackTitle = '') {
+  if (paramId) {
+    const resolvedParam = PARAM_LEGACY_ALIAS[paramId] || paramId;
+    const owner = REPORT_TEST_CATEGORIES.find((cat) =>
+      cat.metrics.some((m) => m.id === resolvedParam || m.id === paramId)
+    );
+    if (owner) return owner.id;
+  }
+  const titleLower = String(fallbackTitle || '').toLowerCase();
+  if (titleLower.includes('quad')) return 'ISO_QUAD';
+  if (titleLower.includes('flex') || titleLower.includes('curl') || titleLower.includes('hamstring'))
+    return 'ISO_CURL';
+  if (titleLower.includes('single leg drop') || titleLower.includes('sl drop')) return 'SL_DJ';
+  if (titleLower.includes('drop jump')) return 'DJ_BILATERALE';
+  if (titleLower.includes('single leg') || titleLower.includes('sl cmj')) return 'SL_CMJ';
+  if (titleLower.includes('cmj') || titleLower.includes('countermovement')) return 'CMJ_BILATERALE';
+  if (titleLower.includes('imtp') || titleLower.includes('hop')) return 'IMTP_HOP';
+  return 'ISO_QUAD';
+}
+
+export function normalizeMetricForTestType(testTypeId, paramId) {
+  const cat = getTestCategoryById(testTypeId);
+  const aliased = PARAM_LEGACY_ALIAS[paramId] || paramId;
+  const match = cat.metrics.find((m) => m.id === aliased || m.id === paramId);
+  return match ? match.id : cat.metrics[0].id;
+}
+
+export function getMetricMeta(testTypeId, paramId) {
+  const cat = getTestCategoryById(testTypeId);
+  return cat.metrics.find((m) => m.id === paramId) || cat.metrics[0];
+}
+
+export const DEFAULT_REPORT_CARDS = [
+  {
+    id: 'card-1',
+    testType: 'SL_DJ',
+    title: 'Single Leg Drop Jump (SL Drop Jump)',
+    icon: TrendingDown,
+    citationKey: 'djRsi',
+    selectedParam: 'sl_dj_rsi',
+    limbMode: 'BOTH'
+  },
+  {
     id: 'card-2',
+    testType: 'DJ_BILATERALE',
     title: 'Drop Jump Bilaterale',
     icon: TrendingDown,
     citationKey: 'lsiBrakingImpulse',
     selectedParam: 'dj_landing_force',
-    parameters: [
-      { id: 'dj_landing_force', label: 'Peak Landing Force SX vs DX (N)' },
-      { id: 'dj_rsi_mod', label: 'Drop Jump RSI (m/s o index)' },
-      { id: 'dj_contact_time', label: 'Contact Time / Time to Takeoff (ms)' },
-      { id: 'dj_jump_height', label: 'Jump Height / Displacement (cm)' },
-      { id: 'dj_conc_impulse', label: 'Concentric Impulse SX vs DX (N·s)' },
-      { id: 'dj_braking_impulse', label: 'Braking Impulse (N·s)' },
-      { id: 'dj_ttpf', label: 'Time to Peak Force - TTPF (ms)' }
-    ]
+    limbMode: 'BOTH'
   },
   {
     id: 'card-3',
-    title: 'Single Leg Jump (SL CMJ)',
+    testType: 'SL_CMJ',
+    title: 'Single Leg CMJ (SL CMJ)',
     icon: Footprints,
     citationKey: 'slCmjHeight',
     selectedParam: 'sl_cmj_height',
-    parameters: [
-      { id: 'sl_cmj_height', label: 'Single Leg Jump Height (cm)' },
-      { id: 'sl_cmj_power', label: 'Peak Power SX vs DX (W)' },
-      { id: 'sl_cmj_rsi', label: 'Single Leg RSI-modified (m/s)' },
-      { id: 'sl_cmj_ecc_impulse', label: 'Eccentric Braking Impulse (N·s)' },
-      { id: 'sl_cmj_depth', label: 'Countermovement Depth (cm)' },
-      { id: 'sl_cmj_ct', label: 'Contraction Time (ms)' }
-    ]
+    limbMode: 'BOTH'
   },
   {
     id: 'card-4',
-    title: 'Countermovement Jump (Dinamica)',
+    testType: 'CMJ_BILATERALE',
+    title: 'CMJ Bilaterale',
     icon: Zap,
     citationKey: 'cmjRsiMod',
     selectedParam: 'cmj_rsi_mod',
-    parameters: [
-      { id: 'cmj_rsi_mod', label: 'Max RSI-modified (m/s)' },
-      { id: 'cmj_jump_height', label: 'Jump Height / Displacement (cm)' },
-      { id: 'cmj_jump_height_m', label: 'Jump Height / Displacement (m)' },
-      { id: 'cmj_contraction_time', label: 'Contraction Time / Time to Takeoff (ms)' },
-      { id: 'cmj_contraction_time_s', label: 'Contraction Time / Time to Takeoff (s)' },
-      { id: 'cmj_conc_impulse', label: 'Concentric Impulse SX vs DX (N·s)' },
-      { id: 'cmj_braking_impulse', label: 'Eccentric Braking Impulse SX vs DX (N·s)' }
-    ]
+    limbMode: 'BOTH'
   },
   {
     id: 'card-5',
-    title: 'Countermovement Jump (Esplosività)',
+    testType: 'CMJ_BILATERALE',
+    title: 'CMJ Bilaterale',
     icon: Zap,
-    citationKey: 'peakPower',
-    selectedParam: 'cmj_peak_power',
-    parameters: [
-      { id: 'cmj_peak_power', label: 'Max Peak Power (W)' },
-      { id: 'cmj_peak_power_bm', label: 'Relative Peak Power (W/kg)' },
-      { id: 'cmj_peak_velocity', label: 'Peak Takeoff Velocity (m/s)' },
-      { id: 'cmj_rfd_braking', label: 'Eccentric Braking RFD (N/s)' },
-      { id: 'cmj_depth', label: 'Countermovement Depth (cm)' }
-    ]
+    citationKey: 'cmjRsiMod',
+    selectedParam: 'cmj_peak_power_bm',
+    limbMode: 'BOTH'
   },
   {
     id: 'card-6',
-    title: 'Knee Extension Seated (Quadricipite)',
+    testType: 'ISO_QUAD',
+    title: 'ISO Push Quadricipite',
     icon: Activity,
     citationKey: 'lsiQuad',
     selectedParam: 'quad_max_force_lr',
-    parameters: [
-      { id: 'quad_max_force_lr', label: 'Peak Force - Left vs Right (N)' },
-      { id: 'quad_force_rel', label: 'Relative Peak Force (N/kg)' },
-      { id: 'quad_lsi_pct', label: 'Limb Symmetry Index - LSI (%)' }
-    ]
+    limbMode: 'BOTH'
   },
   {
     id: 'card-7',
-    title: 'Knee Flexion Prone (Ischiocrurali)',
+    testType: 'ISO_CURL',
+    title: 'ISO Push Leg Curl (Hamstring)',
     icon: Activity,
     citationKey: 'lsiFlex',
     selectedParam: 'flex_max_force_lr',
-    parameters: [
-      { id: 'flex_max_force_lr', label: 'Peak Force - Left vs Right (N)' },
-      { id: 'flex_force_rel', label: 'Relative Peak Force (N/kg)' },
-      { id: 'flex_lsi_pct', label: 'Limb Symmetry Index - LSI (%)' },
-      { id: 'hq_ratio_pct', label: 'Hamstring / Quad H:Q Ratio (%)' }
-    ]
+    limbMode: 'BOTH'
   },
   {
     id: 'card-8',
-    title: 'Isometric Mid-Thigh Pull & Hop Test',
+    testType: 'IMTP_HOP',
+    title: 'IMTP & Hop Test',
     icon: Zap,
     citationKey: 'imtpForce',
     selectedParam: 'imtp_peak_force',
-    parameters: [
-      { id: 'imtp_peak_force', label: 'IMTP Peak Vertical Force (N)' },
-      { id: 'imtp_force_rel', label: 'IMTP Relative Peak Force (N/kg)' },
-      { id: 'single_hop_lsi', label: 'Single Hop LSI (%)' },
-      { id: 'triple_hop_lsi', label: 'Triple Hop LSI (%)' }
-    ]
+    limbMode: 'BOTH'
   }
 ];
 
@@ -282,41 +383,80 @@ const calcAsymmetryBadge = (leftVal, rightVal) => {
  * - Peak Velocity -> m/s
  * - RFD (Rate of Force Development) -> N/s
  */
-export function extractParamFromSingleTest(test, paramId, bodyMassKg = 75) {
+function extractCustomRfdSide(test, expectedKeys = ['ISO_PUSH_LEG_EXT', 'ISO_EXT'], side = 'SX') {
+  const cmObj = test?.custom_metrics;
+  if (!cmObj || typeof cmObj !== 'object') return null;
+  const sideLower = side.toLowerCase();
+  for (const [groupKey, list] of Object.entries(cmObj)) {
+    const keyUpper = String(groupKey || '').toUpperCase();
+    if (!expectedKeys.some((k) => keyUpper.includes(k))) continue;
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      if (!item || item.is_hidden || !item.metric_name) continue;
+      const nameLower = String(item.metric_name).toLowerCase();
+      if (nameLower.includes('rfd') && nameLower.includes(sideLower)) {
+        const val = parseNum(item.metric_value);
+        if (val !== null) return val;
+      }
+    }
+  }
+  return null;
+}
+
+export function extractParamFromSingleTest(
+  test,
+  paramId,
+  bodyMassKg = 75,
+  expectedTestType = null
+) {
   if (!test || typeof test !== 'object') return null;
   const bm = bodyMassKg > 0 ? bodyMassKg : 75;
+  const resolvedParam = PARAM_LEGACY_ALIAS[paramId] || paramId;
 
-  switch (paramId) {
-    // --- CARD 1: SINGLE LEG DROP JUMP ---
+  if (expectedTestType) {
+    const ownerCat = REPORT_TEST_CATEGORIES.find((c) => c.id === expectedTestType);
+    if (ownerCat && !ownerCat.metrics.some((m) => m.id === resolvedParam || m.id === paramId)) {
+      return null;
+    }
+  }
+
+  switch (resolvedParam) {
+    // --- TEST 1: SINGLE LEG DROP JUMP (SL_DJ) ---
     case 'sl_dj_rsi': {
-      const l = parseNum(test.slDjRsiSX ?? test.sl_dj_rsi_sx ?? test.slCmjRsiSX ?? test.sl_cmj_rsi_sx);
-      const r = parseNum(test.slDjRsiDX ?? test.sl_dj_rsi_dx ?? test.slCmjRsiDX ?? test.sl_cmj_rsi_dx);
+      const l = parseNum(test.slDjRsiSX ?? test.sl_dj_rsi_sx);
+      const r = parseNum(test.slDjRsiDX ?? test.sl_dj_rsi_dx);
       if (l === null && r === null) return null;
       return { isDual: true, left: l, right: r, unit: 'm/s', decimals: 2, yMin: 0, yMax: 2.2 };
     }
     case 'sl_dj_ct': {
-      const l = parseNum(test.slDjCtSX ?? test.sl_dj_ct_sx ?? test.slCmjCtSX ?? test.sl_cmj_ct_sx);
-      const r = parseNum(test.slDjCtDX ?? test.sl_dj_ct_dx ?? test.slCmjCtDX ?? test.sl_cmj_ct_dx);
+      const l = parseNum(test.slDjCtSX ?? test.sl_dj_ct_sx);
+      const r = parseNum(test.slDjCtDX ?? test.sl_dj_ct_dx);
       if (l === null && r === null) return null;
       return { isDual: true, left: l, right: r, unit: 'ms', decimals: 0, yMin: 100, yMax: 400 };
     }
     case 'sl_dj_height': {
-      const l = parseNum(test.slDjHeightSX ?? test.sl_dj_height_sx ?? test.slCmjHeightSX ?? test.sl_cmj_height_sx);
-      const r = parseNum(test.slDjHeightDX ?? test.sl_dj_height_dx ?? test.slCmjHeightDX ?? test.sl_cmj_height_dx);
+      const l = parseNum(test.slDjHeightSX ?? test.sl_dj_height_sx);
+      const r = parseNum(test.slDjHeightDX ?? test.sl_dj_height_dx);
       if (l === null && r === null) return null;
       return { isDual: true, left: l, right: r, unit: 'cm', decimals: 1, yMin: 0, yMax: 35 };
     }
-    case 'sl_dj_braking': {
-      const l = parseNum(test.slDjBrakingSX ?? test.sl_dj_braking_sx ?? test.djLandingPeakSX ?? test.dj_landing_peak_sx);
-      const r = parseNum(test.slDjBrakingDX ?? test.sl_dj_braking_dx ?? test.djLandingPeakDX ?? test.dj_landing_peak_dx);
-      if (l === null && r === null) return null;
-      return { isDual: true, left: l, right: r, unit: 'N', decimals: 0, yMin: 0, yMax: 2500 };
+    case 'sl_dj_lsi_rsi': {
+      const l = parseNum(test.slDjRsiSX ?? test.sl_dj_rsi_sx);
+      const r = parseNum(test.slDjRsiDX ?? test.sl_dj_rsi_dx);
+      let lsi = null;
+      if (l !== null && r !== null && Math.max(l, r) > 0) {
+        lsi = parseFloat(((Math.min(l, r) / Math.max(l, r)) * 100).toFixed(1));
+      } else {
+        lsi = parseNum(test.slDjRsiLsi ?? test.lsi_sl_dj_rsi_calculated);
+      }
+      if (lsi === null) return null;
+      return { isDual: false, single: lsi, unit: '%', decimals: 1, yMin: 40, yMax: 105 };
     }
 
-    // --- CARD 2: DROP JUMP BILATERALE ---
+    // --- TEST 2: DROP JUMP BILATERALE (DJ_BILATERALE) ---
     case 'dj_landing_force': {
-      const l = parseNum(test.djLandingPeakSX ?? test.dj_landing_peak_sx ?? test.slDjBrakingSX ?? test.sl_dj_braking_sx);
-      const r = parseNum(test.djLandingPeakDX ?? test.dj_landing_peak_dx ?? test.slDjBrakingDX ?? test.sl_dj_braking_dx);
+      const l = parseNum(test.djLandingPeakSX ?? test.dj_landing_peak_sx);
+      const r = parseNum(test.djLandingPeakDX ?? test.dj_landing_peak_dx);
       if (l !== null || r !== null) {
         return { isDual: true, left: l, right: r, unit: 'N', decimals: 0, yMin: 0, yMax: 2500 };
       }
@@ -348,31 +488,8 @@ export function extractParamFromSingleTest(test, paramId, bodyMassKg = 75) {
       if (jh === null) return null;
       return { isDual: false, single: jh, unit: 'cm', decimals: 1, yMin: 0, yMax: 55 };
     }
-    case 'dj_conc_impulse': {
-      const l = parseNum(test.djConcImpulseSX ?? test.dj_conc_impulse_sx ?? test.concImpulseSX ?? test.conc_impulse_sx);
-      const r = parseNum(test.djConcImpulseDX ?? test.dj_conc_impulse_dx ?? test.concImpulseDX ?? test.conc_impulse_dx);
-      if (l === null && r === null) return null;
-      return { isDual: true, left: l, right: r, unit: 'N·s', decimals: 1, yMin: 0, yMax: 200 };
-    }
-    case 'dj_braking_impulse': {
-      const bi = parseNum(test.djBrakingImpulse ?? test.dj_braking_impulse);
-      if (bi !== null) {
-        return { isDual: false, single: bi, unit: 'N·s', decimals: 1, yMin: 0, yMax: 250 };
-      }
-      const l = parseNum(test.eccBrakingSX ?? test.ecc_braking_sx);
-      const r = parseNum(test.eccBrakingDX ?? test.ecc_braking_dx);
-      if (l !== null || r !== null) {
-        return { isDual: true, left: l, right: r, unit: 'N·s', decimals: 1, yMin: 0, yMax: 180 };
-      }
-      return null;
-    }
-    case 'dj_ttpf': {
-      const ttpf = parseNum(test.djTtpfMs ?? test.dj_ttpf_ms);
-      if (ttpf === null) return null;
-      return { isDual: false, single: ttpf, unit: 'ms', decimals: 0, yMin: 40, yMax: 180 };
-    }
 
-    // --- CARD 3: SINGLE LEG JUMP (SL CMJ) ---
+    // --- TEST 3: SINGLE LEG CMJ (SL_CMJ) ---
     case 'sl_cmj_height': {
       const l = parseNum(test.slCmjHeightSX ?? test.sl_cmj_height_sx);
       const r = parseNum(test.slCmjHeightDX ?? test.sl_cmj_height_dx);
@@ -385,32 +502,26 @@ export function extractParamFromSingleTest(test, paramId, bodyMassKg = 75) {
       if (l === null && r === null) return null;
       return { isDual: true, left: l, right: r, unit: 'W', decimals: 0, yMin: 0, yMax: 3000 };
     }
-    case 'sl_cmj_rsi': {
-      const l = parseNum(test.slCmjRsiSX ?? test.sl_cmj_rsi_sx);
-      const r = parseNum(test.slCmjRsiDX ?? test.sl_cmj_rsi_dx);
-      if (l === null && r === null) return null;
-      return { isDual: true, left: l, right: r, unit: 'm/s', decimals: 2, yMin: 0, yMax: 1.0 };
-    }
     case 'sl_cmj_ecc_impulse': {
-      const l = parseNum(test.slCmjEccImpulseSX ?? test.sl_cmj_ecc_impulse_sx ?? test.eccBrakingSX ?? test.ecc_braking_sx);
-      const r = parseNum(test.slCmjEccImpulseDX ?? test.sl_cmj_ecc_impulse_dx ?? test.eccBrakingDX ?? test.ecc_braking_dx);
+      const l = parseNum(test.slCmjEccImpulseSX ?? test.sl_cmj_ecc_impulse_sx);
+      const r = parseNum(test.slCmjEccImpulseDX ?? test.sl_cmj_ecc_impulse_dx);
       if (l === null && r === null) return null;
       return { isDual: true, left: l, right: r, unit: 'N·s', decimals: 1, yMin: 0, yMax: 150 };
     }
-    case 'sl_cmj_depth': {
-      const l = parseNum(test.slCmjDepthSX ?? test.sl_cmj_depth_sx);
-      const r = parseNum(test.slCmjDepthDX ?? test.sl_cmj_depth_dx);
-      if (l === null && r === null) return null;
-      return { isDual: true, left: l, right: r, unit: 'cm', decimals: 1, yMin: 0, yMax: 45 };
-    }
-    case 'sl_cmj_ct': {
-      const l = parseNum(test.slCmjCtSX ?? test.sl_cmj_ct_sx);
-      const r = parseNum(test.slCmjCtDX ?? test.sl_cmj_ct_dx);
-      if (l === null && r === null) return null;
-      return { isDual: true, left: l, right: r, unit: 'ms', decimals: 0, yMin: 200, yMax: 1100 };
+    case 'sl_cmj_lsi_height': {
+      const l = parseNum(test.slCmjHeightSX ?? test.sl_cmj_height_sx);
+      const r = parseNum(test.slCmjHeightDX ?? test.sl_cmj_height_dx);
+      let lsi = null;
+      if (l !== null && r !== null && Math.max(l, r) > 0) {
+        lsi = parseFloat(((Math.min(l, r) / Math.max(l, r)) * 100).toFixed(1));
+      } else {
+        lsi = parseNum(test.slCmjHeightLsi ?? test.lsi_sl_cmj_height_calculated);
+      }
+      if (lsi === null) return null;
+      return { isDual: false, single: lsi, unit: '%', decimals: 1, yMin: 40, yMax: 105 };
     }
 
-    // --- CARD 4: COUNTERMOVEMENT JUMP (DINAMICA) ---
+    // --- TEST 4: CMJ BILATERALE (CMJ_BILATERALE) ---
     case 'cmj_rsi_mod': {
       let rsi = parseNum(test.rsiCmj ?? test.rsi_cmj ?? test.rsi_mod);
       if (rsi === null) {
@@ -428,70 +539,24 @@ export function extractParamFromSingleTest(test, paramId, bodyMassKg = 75) {
       if (jh === null) return null;
       return { isDual: false, single: jh, unit: 'cm', decimals: 1, yMin: 0, yMax: 60 };
     }
-    case 'cmj_jump_height_m': {
-      const jh = parseNum(test.jumpHeight ?? test.jump_height_cm ?? test.altezza_salto);
-      if (jh === null) return null;
-      return { isDual: false, single: parseFloat((jh / 100).toFixed(2)), unit: 'm', decimals: 2, yMin: 0, yMax: 0.7 };
-    }
-    case 'cmj_contraction_time': {
-      const ct = parseNum(test.contractionTime ?? test.contraction_time_ms ?? test.tempo_contrazione);
-      if (ct === null) return null;
-      return { isDual: false, single: ct, unit: 'ms', decimals: 0, yMin: 300, yMax: 1100 };
-    }
-    case 'cmj_contraction_time_s': {
-      const ct = parseNum(test.contractionTime ?? test.contraction_time_ms ?? test.tempo_contrazione);
-      if (ct === null) return null;
-      return { isDual: false, single: parseFloat((ct / 1000).toFixed(2)), unit: 's', decimals: 2, yMin: 0.3, yMax: 1.2 };
-    }
     case 'cmj_conc_impulse': {
-      const l = parseNum(test.concImpulseSX ?? test.conc_impulse_sx ?? test.djConcImpulseSX ?? test.dj_conc_impulse_sx);
-      const r = parseNum(test.concImpulseDX ?? test.conc_impulse_dx ?? test.djConcImpulseDX ?? test.dj_conc_impulse_dx);
+      const l = parseNum(test.concImpulseSX ?? test.conc_impulse_sx);
+      const r = parseNum(test.concImpulseDX ?? test.conc_impulse_dx);
       if (l === null && r === null) return null;
       return { isDual: true, left: l, right: r, unit: 'N·s', decimals: 1, yMin: 0, yMax: 180 };
-    }
-    case 'cmj_braking_impulse': {
-      const l = parseNum(test.eccBrakingSX ?? test.ecc_braking_sx ?? test.slCmjEccImpulseSX ?? test.sl_cmj_ecc_impulse_sx);
-      const r = parseNum(test.eccBrakingDX ?? test.ecc_braking_dx ?? test.slCmjEccImpulseDX ?? test.sl_cmj_ecc_impulse_dx);
-      if (l === null && r === null) return null;
-      return { isDual: true, left: l, right: r, unit: 'N·s', decimals: 1, yMin: 0, yMax: 160 };
-    }
-
-    // --- CARD 5: COUNTERMOVEMENT JUMP (ESPLOSIVITÀ: POWER, VELOCITY, RFD, DEPTH) ---
-    case 'cmj_peak_power': {
-      const pp = parseNum(test.peakPower ?? test.peak_power_w ?? test.potenza_picco);
-      if (pp === null) return null;
-      return { isDual: false, single: pp, unit: 'W', decimals: 0, yMin: 1000, yMax: 6000 };
     }
     case 'cmj_peak_power_bm': {
       const pp = parseNum(test.peakPower ?? test.peak_power_w ?? test.potenza_picco);
       if (pp === null) return null;
       return { isDual: false, single: parseFloat((pp / bm).toFixed(1)), unit: 'W/kg', decimals: 1, yMin: 20, yMax: 80 };
     }
-    case 'cmj_peak_velocity': {
-      const pv = parseNum(test.peakVelocity ?? test.peak_velocity_ms);
-      if (pv !== null) {
-        return { isDual: false, single: pv, unit: 'm/s', decimals: 2, yMin: 1.0, yMax: 4.0 };
-      }
-      // Derivazione fisica rigorosa da Jump Height (v = sqrt(2 * g * h)) se non salvata separatamente
-      const jh = parseNum(test.jumpHeight ?? test.jump_height_cm ?? test.altezza_salto);
-      if (jh !== null && jh > 0) {
-        const vel = Math.sqrt(2 * 9.81 * (jh / 100));
-        return { isDual: false, single: parseFloat(vel.toFixed(2)), unit: 'm/s', decimals: 2, yMin: 1.0, yMax: 4.0 };
-      }
-      return null;
-    }
     case 'cmj_rfd_braking': {
       const rfd = parseNum(test.eccBrakingRfd ?? test.ecc_braking_rfd ?? test.eccentric_braking_rfd);
       if (rfd === null) return null;
       return { isDual: false, single: rfd, unit: 'N/s', decimals: 0, yMin: 0, yMax: 12000 };
     }
-    case 'cmj_depth': {
-      const d = parseNum(test.cmjDepth ?? test.cmj_depth ?? test.countermovement_depth);
-      if (d === null) return null;
-      return { isDual: false, single: d, unit: 'cm', decimals: 1, yMin: 10, yMax: 50 };
-    }
 
-    // --- CARD 6: KNEE EXTENSION SEATED (QUADRICIPITE) ---
+    // --- TEST 5: ISO PUSH QUADRICIPITE (ISO_QUAD) ---
     case 'quad_max_force_lr': {
       const l = parseNum(test.quadSano ?? test.iso_leg_ext_sx ?? test.legExtSX);
       const r = parseNum(test.quadOp ?? test.iso_leg_ext_dx ?? test.legExtDX);
@@ -512,6 +577,16 @@ export function extractParamFromSingleTest(test, paramId, bodyMassKg = 75) {
         yMax: 14
       };
     }
+    case 'quad_rfd_100': {
+      const l =
+        parseNum(test.rfd100SX ?? test.rfd_100_sx ?? test.quadRfd100SX ?? test.quad_rfd_100_sx) ??
+        extractCustomRfdSide(test, ['ISO_PUSH_LEG_EXT', 'ISO_EXT'], 'SX');
+      const r =
+        parseNum(test.rfd100DX ?? test.rfd_100_dx ?? test.quadRfd100DX ?? test.quad_rfd_100_dx) ??
+        extractCustomRfdSide(test, ['ISO_PUSH_LEG_EXT', 'ISO_EXT'], 'DX');
+      if (l === null && r === null) return null;
+      return { isDual: true, left: l, right: r, unit: 'N/s', decimals: 0, yMin: 0, yMax: 6000 };
+    }
     case 'quad_lsi_pct': {
       const l = parseNum(test.quadSano ?? test.iso_leg_ext_sx ?? test.legExtSX);
       const r = parseNum(test.quadOp ?? test.iso_leg_ext_dx ?? test.legExtDX);
@@ -525,7 +600,7 @@ export function extractParamFromSingleTest(test, paramId, bodyMassKg = 75) {
       return { isDual: false, single: lsi, unit: '%', decimals: 1, yMin: 40, yMax: 105 };
     }
 
-    // --- CARD 7: KNEE FLEXION PRONE (ISCHIOCRURALI) ---
+    // --- TEST 6: ISO PUSH LEG CURL (ISO_CURL) ---
     case 'flex_max_force_lr': {
       const l = parseNum(test.flexSano ?? test.iso_leg_curl_sx ?? test.legCurlSX);
       const r = parseNum(test.flexOp ?? test.iso_leg_curl_dx ?? test.legCurlDX);
@@ -569,7 +644,7 @@ export function extractParamFromSingleTest(test, paramId, bodyMassKg = 75) {
       return { isDual: true, left: lRatio, right: rRatio, unit: '%', decimals: 1, yMin: 30, yMax: 90 };
     }
 
-    // --- CARD 8: IMTP & HOP TEST ---
+    // --- TEST 7: IMTP & HOP TEST (IMTP_HOP) ---
     case 'imtp_peak_force': {
       const f = parseNum(test.imtpForce ?? test.imtp_peak_force);
       if (f === null) return null;
@@ -610,63 +685,70 @@ export function extractParamFromSingleTest(test, paramId, bodyMassKg = 75) {
   }
 }
 
+export function hasRecordedDataForTestType(testTypeId, tests = [], bodyMassKg = 75) {
+  const cat = getTestCategoryById(testTypeId);
+  if (!Array.isArray(tests) || tests.length === 0) return false;
+  return tests.some((t) =>
+    cat.metrics.some((m) => extractParamFromSingleTest(t, m.id, bodyMassKg, testTypeId) !== null)
+  );
+}
+
 /**
  * Risolve i dati reali per una scheda ordinando tutte le sessioni valide in ordine
  * CRONOLOGICO CRESCENTE e selezionando rigorosamente l'ULTIMA sessione valida
  * (`latestSession = validSessions[validSessions.length - 1]`) per il riepilogo a sinistra
  * (LEFT SX, RIGHT DX, Asym. %) e il delta % rispetto alla penultima rilevazione.
  */
-function resolveCardMetricData(paramId, selectedTest, allSortedTests, bodyMassKg = 75) {
+function resolveCardMetricData(
+  paramId,
+  selectedTest,
+  allSortedTests,
+  bodyMassKg = 75,
+  limbMode = 'BOTH',
+  expectedTestType = null
+) {
   const sortedTests = sortTestsByDate(Array.isArray(allSortedTests) ? allSortedTests : []);
+  const resolvedParamId = PARAM_LEGACY_ALIAS[paramId] || paramId;
+  const dummyUnits = {
+    sl_dj_rsi: 'm/s',
+    sl_dj_ct: 'ms',
+    sl_dj_height: 'cm',
+    sl_dj_lsi_rsi: '%',
+    dj_landing_force: 'N',
+    dj_rsi_mod: 'm/s',
+    dj_contact_time: 'ms',
+    dj_jump_height: 'cm',
+    sl_cmj_height: 'cm',
+    sl_cmj_power: 'W',
+    sl_cmj_ecc_impulse: 'N·s',
+    sl_cmj_lsi_height: '%',
+    cmj_rsi_mod: 'm/s',
+    cmj_jump_height: 'cm',
+    cmj_conc_impulse: 'N·s',
+    cmj_peak_power_bm: 'W/kg',
+    cmj_rfd_braking: 'N/s',
+    quad_max_force_lr: 'N',
+    quad_force_rel: 'N/kg',
+    quad_rfd_100: 'N/s',
+    quad_lsi_pct: '%',
+    flex_max_force_lr: 'N',
+    flex_force_rel: 'N/kg',
+    flex_lsi_pct: '%',
+    hq_ratio_pct: '%',
+    imtp_peak_force: 'N',
+    imtp_force_rel: 'N/kg',
+    single_hop_lsi: '%',
+    triple_hop_lsi: '%'
+  };
+
   if (sortedTests.length === 0) {
-    const dummyUnits = {
-      sl_dj_rsi: 'm/s',
-      sl_dj_ct: 'ms',
-      sl_dj_height: 'cm',
-      sl_dj_braking: 'N',
-      dj_landing_force: 'N',
-      dj_rsi_mod: 'm/s',
-      dj_contact_time: 'ms',
-      dj_jump_height: 'cm',
-      dj_conc_impulse: 'N·s',
-      dj_braking_impulse: 'N·s',
-      dj_ttpf: 'ms',
-      sl_cmj_height: 'cm',
-      sl_cmj_power: 'W',
-      sl_cmj_rsi: 'm/s',
-      sl_cmj_ecc_impulse: 'N·s',
-      sl_cmj_depth: 'cm',
-      sl_cmj_ct: 'ms',
-      cmj_rsi_mod: 'm/s',
-      cmj_jump_height: 'cm',
-      cmj_jump_height_m: 'm',
-      cmj_contraction_time: 'ms',
-      cmj_contraction_time_s: 's',
-      cmj_conc_impulse: 'N·s',
-      cmj_braking_impulse: 'N·s',
-      cmj_peak_power: 'W',
-      cmj_peak_power_bm: 'W/kg',
-      cmj_peak_velocity: 'm/s',
-      cmj_rfd_braking: 'N/s',
-      cmj_depth: 'cm',
-      quad_max_force_lr: 'N',
-      quad_force_rel: 'N/kg',
-      quad_lsi_pct: '%',
-      flex_max_force_lr: 'N',
-      flex_force_rel: 'N/kg',
-      flex_lsi_pct: '%',
-      hq_ratio_pct: '%',
-      imtp_peak_force: 'N',
-      imtp_force_rel: 'N/kg',
-      single_hop_lsi: '%',
-      triple_hop_lsi: '%'
-    };
     return {
       hasData: false,
       isDual: false,
+      limbMode,
       leftFormatted: 'N/D',
       rightFormatted: 'N/D',
-      unit: dummyUnits[paramId] || '',
+      unit: dummyUnits[resolvedParamId] || '',
       leftChange: null,
       rightChange: null,
       asymmetry: null,
@@ -678,39 +760,49 @@ function resolveCardMetricData(paramId, selectedTest, allSortedTests, bodyMassKg
     };
   }
 
-  // 1. Filtra tutte le sessioni con valori validi per questa metrica (già ordinate dal più vecchio al più recente)
+  // 1. Filtra rigorosamente le sessioni valide per (testType + paramId) rispettando limbMode
   const validSessions = [];
   sortedTests.forEach((t, idx) => {
-    const extracted = extractParamFromSingleTest(t, paramId, bodyMassKg);
-    if (extracted) {
-      validSessions.push({
-        testIdx: idx,
-        testId: t.id,
-        data_valutazione: t.data_valutazione || null,
-        date: t.date || t.data_valutazione || `Test #${idx + 1}`,
-        label: t.session_name || t.label || `Test #${idx + 1}`,
-        ...extracted
-      });
+    const extracted = extractParamFromSingleTest(t, resolvedParamId, bodyMassKg, expectedTestType);
+    if (!extracted) return;
+
+    if (extracted.isDual) {
+      if (limbMode === 'SX' && (extracted.left === null || extracted.left === undefined)) return;
+      if (limbMode === 'DX' && (extracted.right === null || extracted.right === undefined)) return;
     }
+
+    validSessions.push({
+      testIdx: idx,
+      testId: t.id,
+      data_valutazione: t.data_valutazione || null,
+      date: t.date || t.data_valutazione || `Test #${idx + 1}`,
+      label: t.session_name || t.label || `Test #${idx + 1}`,
+      ...extracted
+    });
   });
 
   if (validSessions.length === 0) {
-    return resolveCardMetricData(paramId, null, [], bodyMassKg);
+    return resolveCardMetricData(resolvedParamId, null, [], bodyMassKg, limbMode, expectedTestType);
   }
 
-  // 2. Seleziona rigorosamente l'ULTIMO elemento cronologico (valutazione più recente)
+  // 2. Seleziona rigorosamente l'ULTIMO elemento cronologico per il riepilogo a sinistra
   const latestSession = validSessions[validSessions.length - 1];
   const prevEntry = validSessions.length > 1 ? validSessions[validSessions.length - 2] : null;
   const newestOverallTest = sortedTests[sortedTests.length - 1];
 
   if (latestSession.isDual) {
+    const activeLimbMode = limbMode === 'SX' || limbMode === 'DX' ? limbMode : 'BOTH';
     const leftChange = prevEntry ? calcDeltaPct(latestSession.left, prevEntry.left) : null;
     const rightChange = prevEntry ? calcDeltaPct(latestSession.right, prevEntry.right) : null;
-    const asymmetry = calcAsymmetryBadge(latestSession.left, latestSession.right);
+    const asymmetry =
+      activeLimbMode === 'BOTH'
+        ? calcAsymmetryBadge(latestSession.left, latestSession.right)
+        : null;
 
     return {
       hasData: true,
       isDual: true,
+      limbMode: activeLimbMode,
       leftFormatted: formatNum(latestSession.left, latestSession.decimals),
       rightFormatted: formatNum(latestSession.right, latestSession.decimals),
       unit: latestSession.unit,
@@ -730,6 +822,7 @@ function resolveCardMetricData(paramId, selectedTest, allSortedTests, bodyMassKg
     return {
       hasData: true,
       isDual: false,
+      limbMode: 'BOTH',
       leftFormatted: formatNum(latestSession.single, latestSession.decimals),
       rightFormatted: null,
       unit: latestSession.unit,
@@ -764,15 +857,26 @@ function formatShortDateDDMM(entry, idx) {
 }
 
 // ============================================================================
-// 4. MICRO-GRAFICO SVG CON PUNTI EVIDENTI, ETICHETTE STATICHE SX/DX E DATE DD/MM
+// 4. MICRO-GRAFICO SVG CON SUPPORTO LIMB MODE (BOTH / SOLO SX / SOLO DX)
 // ============================================================================
 function CardTrendChartSvg({ metricData }) {
   const width = 270;
   const height = 108;
   const margin = { top: 18, right: 22, left: 26, bottom: 22 };
 
-  const { hasData, isDual, series = [], yMin = 0, yMax = 100, unit = '', decimals = 1 } =
-    metricData || {};
+  const {
+    hasData,
+    isDual,
+    limbMode = 'BOTH',
+    series = [],
+    yMin = 0,
+    yMax = 100,
+    unit = '',
+    decimals = 1
+  } = metricData || {};
+
+  const showLeft = isDual && (limbMode === 'BOTH' || limbMode === 'SX');
+  const showRight = isDual && (limbMode === 'BOTH' || limbMode === 'DX');
 
   if (!hasData || series.length === 0) {
     return (
@@ -785,12 +889,12 @@ function CardTrendChartSvg({ metricData }) {
     );
   }
 
-  // Calcola scala Y dinamica sui valori reali così i punti e le etichette non vengano mai tagliati
+  // Calcola scala Y dinamica solo sui valori effettivamente tracciati (SX, DX o entrambi)
   const allVals = [];
   series.forEach((s) => {
     if (s.isDual) {
-      if (s.left !== null && s.left !== undefined) allVals.push(s.left);
-      if (s.right !== null && s.right !== undefined) allVals.push(s.right);
+      if (showLeft && s.left !== null && s.left !== undefined) allVals.push(s.left);
+      if (showRight && s.right !== null && s.right !== undefined) allVals.push(s.right);
     } else if (s.single !== null && s.single !== undefined) {
       allVals.push(s.single);
     }
@@ -827,43 +931,50 @@ function CardTrendChartSvg({ metricData }) {
     return height - margin.bottom - ((clamped - minScale) / range) * plotH;
   };
 
-  const leftPoints = series
-    .map((s, i) => {
-      const v = s.isDual ? s.left : s.single;
-      if (v === null || v === undefined) return null;
-      return { x: getX(i, series.length), y: getY(v), val: v, idx: i };
-    })
-    .filter(Boolean);
+  const leftPoints =
+    !isDual || showLeft
+      ? series
+          .map((s, i) => {
+            const v = s.isDual ? s.left : s.single;
+            if (v === null || v === undefined) return null;
+            return { x: getX(i, series.length), y: getY(v), val: v, idx: i };
+          })
+          .filter(Boolean)
+      : [];
 
-  const rightPoints = isDual
-    ? series
-        .map((s, i) => {
-          if (s.right === null || s.right === undefined) return null;
-          return { x: getX(i, series.length), y: getY(s.right), val: s.right, idx: i };
-        })
-        .filter(Boolean)
-    : [];
+  const rightPoints =
+    isDual && showRight
+      ? series
+          .map((s, i) => {
+            if (s.right === null || s.right === undefined) return null;
+            return { x: getX(i, series.length), y: getY(s.right), val: s.right, idx: i };
+          })
+          .filter(Boolean)
+      : [];
 
   const leftPoly = leftPoints.map((p) => `${p.x},${p.y}`).join(' ');
   const rightPoly = rightPoints.map((p) => `${p.x},${p.y}`).join(' ');
 
   return (
     <div className="relative w-full bg-[#f8fafc] print:bg-white border border-slate-200 rounded-lg px-1 pt-1 pb-0.5 font-sans">
-      {/* Mini legenda compatta sopra l'area grafico per non coprire punti né etichette */}
       <div className="flex items-center justify-between px-1 mb-0.5 leading-none">
         <span className="text-[7px] font-bold text-slate-500 uppercase tracking-wider">
-          Trend ({series.length} {series.length === 1 ? 'val.' : 'val.'})
+          Trend ({series.length} val.)
         </span>
         {isDual ? (
           <div className="flex items-center gap-2 text-[7px] font-extrabold font-mono">
-            <span className="flex items-center gap-0.5 text-blue-800">
-              <span className="w-1.5 h-1.5 rounded-full bg-blue-600 inline-block" />
-              SX
-            </span>
-            <span className="flex items-center gap-0.5 text-red-800">
-              <span className="w-1.5 h-1.5 rounded-full bg-red-600 inline-block" />
-              DX
-            </span>
+            {showLeft && (
+              <span className="flex items-center gap-0.5 text-blue-800">
+                <span className="w-1.5 h-1.5 rounded-full bg-blue-600 inline-block" />
+                SX
+              </span>
+            )}
+            {showRight && (
+              <span className="flex items-center gap-0.5 text-red-800">
+                <span className="w-1.5 h-1.5 rounded-full bg-red-600 inline-block" />
+                DX
+              </span>
+            )}
             {unit && <span className="text-slate-500">({unit})</span>}
           </div>
         ) : (
@@ -907,7 +1018,7 @@ function CardTrendChartSvg({ metricData }) {
           );
         })}
 
-        {/* Linea Asse X & Tick Date (DD/MM) sotto ogni valutazione */}
+        {/* Linea Asse X & Tick Date (DD/MM) */}
         <line
           x1={margin.left}
           y1={height - margin.bottom}
@@ -944,10 +1055,10 @@ function CardTrendChartSvg({ metricData }) {
           );
         })}
 
-        {/* Linee + Punti Circolari + Etichette Numeriche Permanenti */}
+        {/* Linee + Dots (r=3.5) + Etichette Numeriche Permanenti */}
         {isDual ? (
           <>
-            {leftPoints.length > 1 && (
+            {showLeft && leftPoints.length > 1 && (
               <polyline
                 fill="none"
                 stroke="#2563eb"
@@ -957,7 +1068,7 @@ function CardTrendChartSvg({ metricData }) {
                 points={leftPoly}
               />
             )}
-            {rightPoints.length > 1 && (
+            {showRight && rightPoints.length > 1 && (
               <polyline
                 fill="none"
                 stroke="#dc2626"
@@ -967,50 +1078,52 @@ function CardTrendChartSvg({ metricData }) {
                 points={rightPoly}
               />
             )}
-            {leftPoints.map((p, i) => (
-              <g key={`l-${i}`}>
-                <circle
-                  cx={p.x}
-                  cy={p.y}
-                  r={3.5}
-                  fill="#2563eb"
-                  stroke="#ffffff"
-                  strokeWidth="1"
-                />
-                <text
-                  x={p.x}
-                  y={p.y}
-                  dy={-6}
-                  textAnchor="middle"
-                  fill="#1e3a8a"
-                  className="text-[9px] font-bold select-none"
-                >
-                  {formatNum(p.val, decimals)}
-                </text>
-              </g>
-            ))}
-            {rightPoints.map((p, i) => (
-              <g key={`r-${i}`}>
-                <circle
-                  cx={p.x}
-                  cy={p.y}
-                  r={3.5}
-                  fill="#dc2626"
-                  stroke="#ffffff"
-                  strokeWidth="1"
-                />
-                <text
-                  x={p.x}
-                  y={p.y}
-                  dy={12}
-                  textAnchor="middle"
-                  fill="#7f1d1d"
-                  className="text-[9px] font-bold select-none"
-                >
-                  {formatNum(p.val, decimals)}
-                </text>
-              </g>
-            ))}
+            {showLeft &&
+              leftPoints.map((p, i) => (
+                <g key={`l-${i}`}>
+                  <circle
+                    cx={p.x}
+                    cy={p.y}
+                    r={3.5}
+                    fill="#2563eb"
+                    stroke="#ffffff"
+                    strokeWidth="1"
+                  />
+                  <text
+                    x={p.x}
+                    y={p.y}
+                    dy={-6}
+                    textAnchor="middle"
+                    fill="#1e3a8a"
+                    className="text-[9px] font-bold select-none"
+                  >
+                    {formatNum(p.val, decimals)}
+                  </text>
+                </g>
+              ))}
+            {showRight &&
+              rightPoints.map((p, i) => (
+                <g key={`r-${i}`}>
+                  <circle
+                    cx={p.x}
+                    cy={p.y}
+                    r={3.5}
+                    fill="#dc2626"
+                    stroke="#ffffff"
+                    strokeWidth="1"
+                  />
+                  <text
+                    x={p.x}
+                    y={p.y}
+                    dy={showLeft ? 12 : -6}
+                    textAnchor="middle"
+                    fill="#7f1d1d"
+                    className="text-[9px] font-bold select-none"
+                  >
+                    {formatNum(p.val, decimals)}
+                  </text>
+                </g>
+              ))}
           </>
         ) : (
           <>
@@ -1070,10 +1183,13 @@ function ValdMetricCard({
   tests,
   selectedTest,
   bodyMassKg,
+  testAvailabilityMap = {},
   showCitations,
   citationsMap,
   onUpdateCitation,
+  onChangeTestType,
   onChangeParam,
+  onChangeLimbMode,
   onChangeTitle,
   onMoveBlock,
   onToggleColSpan,
@@ -1084,20 +1200,45 @@ function ValdMetricCard({
   onDrop
 }) {
   const [isEditingRationale, setIsEditingRationale] = useState(false);
-  const IconComp = card.icon || ICON_BY_KEY[card.iconKey] || Activity;
-  const allParams =
-    Array.isArray(card.parameters) && card.parameters.length > 0
-      ? card.parameters
-      : DEFAULT_REPORT_CARDS.flatMap((c) => c.parameters);
+  const activeTestType =
+    card.testType || inferTestTypeFromParam(card.selectedParam, card.title);
+  const activeCategory = getTestCategoryById(activeTestType);
+  const activeParamId = normalizeMetricForTestType(activeTestType, card.selectedParam);
+  const activeMetricMeta = getMetricMeta(activeTestType, activeParamId);
+  const supportsLimb = Boolean(activeMetricMeta?.supportsLimb);
+  const activeLimbMode = supportsLimb
+    ? card.limbMode === 'SX' || card.limbMode === 'DX'
+      ? card.limbMode
+      : 'BOTH'
+    : 'BOTH';
 
+  const IconComp = card.icon || ICON_BY_KEY[card.iconKey || activeCategory.iconKey] || Activity;
+
+  const citationKey = card.citationKey || activeCategory.citationKey || 'lsiQuad';
   const citation =
-    (citationsMap && citationsMap[card.citationKey]) ||
-    EVIDENCE_BASED_CITATIONS[card.citationKey] ||
+    (citationsMap && citationsMap[citationKey]) ||
+    EVIDENCE_BASED_CITATIONS[citationKey] ||
     EVIDENCE_BASED_CITATIONS.lsiQuad;
 
+  const orderedCategories = useMemo(() => {
+    return [...REPORT_TEST_CATEGORIES].sort((a, b) => {
+      const aHas = testAvailabilityMap[a.id] ? 1 : 0;
+      const bHas = testAvailabilityMap[b.id] ? 1 : 0;
+      return bHas - aHas;
+    });
+  }, [testAvailabilityMap]);
+
   const metricData = useMemo(
-    () => resolveCardMetricData(card.selectedParam, selectedTest, tests, bodyMassKg),
-    [card.selectedParam, selectedTest, tests, bodyMassKg]
+    () =>
+      resolveCardMetricData(
+        activeParamId,
+        selectedTest,
+        tests,
+        bodyMassKg,
+        activeLimbMode,
+        activeTestType
+      ),
+    [activeParamId, selectedTest, tests, bodyMassKg, activeLimbMode, activeTestType]
   );
 
   const {
@@ -1112,10 +1253,15 @@ function ValdMetricCard({
     isHistoricalFallback
   } = metricData;
 
+  const showLeftSummary = !isDual || activeLimbMode === 'BOTH' || activeLimbMode === 'SX';
+  const showRightSummary = isDual && (activeLimbMode === 'BOTH' || activeLimbMode === 'DX');
+
   const spanClass =
     card.colSpan === 2
       ? 'sm:col-span-2 print:col-span-2 print-col-span-2'
       : 'col-span-1 print-col-span-1';
+
+  const displayTitle = card.title || activeCategory.label;
 
   return (
     <div
@@ -1126,11 +1272,11 @@ function ValdMetricCard({
       style={{ breakInside: 'avoid', pageBreakInside: 'avoid' }}
       className={`print-report-card report-card-vald ${spanClass} bg-white print:bg-white print:text-black print:shadow-none border border-slate-200 print:border-slate-300 rounded-xl p-3 print:p-2.5 shadow-2xs space-y-1.5 flex flex-col justify-between break-inside-avoid text-slate-900 font-sans transition-all`}
     >
-      {/* HEADER CARD (Compatto, icone w-4 h-4) */}
-      <div className="flex items-start justify-between border-b border-slate-200 pb-1 gap-1.5">
-        <div className="flex items-center gap-1.5 min-w-0 flex-1">
+      {/* HEADER CARD: STEP 1 TEST SELECTOR + STEP 2 METRICA + STEP 3 ARTO */}
+      <div className="flex items-start justify-between border-b border-slate-200 pb-1.5 gap-1.5">
+        <div className="flex items-start gap-1.5 min-w-0 flex-1">
           <div
-            className="p-0.5 rounded bg-slate-100 border border-slate-300 text-slate-700 shrink-0 cursor-grab no-print"
+            className="p-0.5 rounded bg-slate-100 border border-slate-300 text-slate-700 shrink-0 cursor-grab no-print mt-0.5"
             title="Trascina per riordinare la scheda"
           >
             <GripVertical className="w-3 h-3" />
@@ -1138,17 +1284,26 @@ function ValdMetricCard({
           <div className="p-1 rounded-md bg-slate-50 print:bg-white border border-slate-200 text-slate-700 print:text-black shrink-0">
             <IconComp className="w-4 h-4 print:w-3.5 print:h-3.5" />
           </div>
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 flex-1 space-y-1">
+            {/* STEP 1: SELECTOR TEST CLINICO (DIVENTA TITOLO BOLD DELLA SCHEDA) */}
             <div className="flex items-center gap-1 flex-wrap">
-              <input
-                type="text"
-                value={card.title}
-                onChange={(e) => onChangeTitle && onChangeTitle(card.id, e.target.value)}
-                className="text-[11px] font-black text-slate-900 leading-tight bg-transparent border-b border-transparent hover:border-slate-300 focus:border-cyan-600 focus:outline-none w-full max-w-[200px] no-print"
-                title="Clicca per modificare il titolo della scheda"
-              />
+              <select
+                value={activeTestType}
+                onChange={(e) => onChangeTestType && onChangeTestType(card.id, e.target.value)}
+                title="Step 1: Seleziona il Test Clinico (aggiorna titolo, metriche e bibliografia)"
+                className="bg-transparent hover:bg-slate-100 text-slate-900 text-[11px] font-black border border-transparent hover:border-slate-300 focus:border-cyan-600 rounded px-0.5 py-0 focus:outline-none cursor-pointer max-w-[230px] truncate no-print"
+              >
+                {orderedCategories.map((cat) => {
+                  const hasData = Boolean(testAvailabilityMap[cat.id]);
+                  return (
+                    <option key={cat.id} value={cat.id}>
+                      {hasData ? `✓ ${cat.label}` : `○ ${cat.label} (N/D)`}
+                    </option>
+                  );
+                })}
+              </select>
               <h4 className="hidden print-only-inline text-[11px] font-black text-slate-900 print:text-black leading-tight">
-                {card.title}
+                {displayTitle}
               </h4>
               {isHistoricalFallback && sourceDate && (
                 <span
@@ -1160,21 +1315,60 @@ function ValdMetricCard({
               )}
             </div>
 
-            {/* PARAMETER SELECTION DROPDOWN */}
-            <div className="flex items-center gap-1 mt-0.5">
+            {/* STEP 2 & STEP 3: DROPDOWN METRICA SPECIFICA DEL TEST + TOGGLE ARTO */}
+            <div className="flex items-center gap-1 flex-wrap">
               <select
-                value={card.selectedParam}
-                onChange={(e) => onChangeParam(card.id, e.target.value)}
+                value={activeParamId}
+                onChange={(e) => onChangeParam && onChangeParam(card.id, e.target.value)}
+                title="Step 2: Seleziona la Metrica del Test"
                 className="bg-slate-100 hover:bg-slate-200 text-slate-800 text-[8px] font-bold border border-slate-300 rounded px-1 py-0.2 focus:outline-none focus:border-cyan-500 cursor-pointer no-print"
               >
-                {allParams.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.label}
+                {activeCategory.metrics.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
                   </option>
                 ))}
               </select>
+
+              {supportsLimb && (
+                <div
+                  className="inline-flex items-center rounded border border-slate-300 bg-slate-100 p-0.2 no-print"
+                  title="Step 3: Scegli quale arto visualizzare"
+                >
+                  {[
+                    { id: 'BOTH', label: 'Entrambe (SX + DX)', shortLabel: 'SX+DX' },
+                    { id: 'SX', label: 'Solo SX', shortLabel: 'Solo SX' },
+                    { id: 'DX', label: 'Solo DX', shortLabel: 'Solo DX' }
+                  ].map((opt) => {
+                    const isSel = activeLimbMode === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onChangeLimbMode && onChangeLimbMode(card.id, opt.id)}
+                        title={opt.label}
+                        className={`px-1 py-0.2 rounded text-[7px] font-extrabold transition-colors cursor-pointer ${
+                          isSel
+                            ? opt.id === 'SX'
+                              ? 'bg-blue-600 text-white'
+                              : opt.id === 'DX'
+                              ? 'bg-red-600 text-white'
+                              : 'bg-slate-800 text-white'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {opt.shortLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
               <span className="hidden print-only-inline text-[8px] font-bold text-slate-700 print:text-black bg-slate-50 print:bg-white px-1 py-0.2 rounded border border-slate-300 leading-tight">
-                {allParams.find((p) => p.id === card.selectedParam)?.label || card.selectedParam}
+                {activeMetricMeta?.label || activeParamId}
+                {supportsLimb && activeLimbMode !== 'BOTH'
+                  ? ` • ${activeLimbMode === 'SX' ? 'Solo SX' : 'Solo DX'}`
+                  : ''}
               </span>
             </div>
           </div>
@@ -1230,59 +1424,72 @@ function ValdMetricCard({
         </div>
       </div>
 
-      {/* BODY CARD: VALORI REALI SUPABASE + UNITA' DI MISURA A SINISTRA vs GRAFICO COMPATTO A DESTRA */}
+      {/* BODY CARD: RIEPILOGO ULTIMA SESSIONE A SINISTRA + TREND GRAFICO A DESTRA */}
       <div className="grid grid-cols-12 gap-2 items-center">
         <div className="col-span-5 space-y-0.5">
           {isDual ? (
             <div className="space-y-0.5">
-              <div>
-                <span className="text-blue-700 text-[7.5px] font-extrabold block uppercase tracking-wider leading-none">
-                  Left (SX)
-                </span>
-                <div className="flex items-baseline gap-1 flex-wrap leading-tight">
-                  <strong className="text-xs font-black text-slate-900 print:text-black">
-                    {leftFormatted}{' '}
-                    {leftFormatted !== 'N/D' && (
-                      <span className="text-[8.5px] font-bold text-slate-600">{unit}</span>
-                    )}
-                  </strong>
-                  {leftChange && (
-                    <span
-                      className={`text-[7px] font-extrabold px-1 rounded border leading-tight ${
-                        leftChange.startsWith('↓')
-                          ? 'text-amber-700 bg-amber-50 print:bg-white border-amber-200'
-                          : 'text-emerald-700 bg-emerald-50 print:bg-white border-emerald-200'
-                      }`}
+              {showLeftSummary && (
+                <div>
+                  <span className="text-blue-700 text-[7.5px] font-extrabold block uppercase tracking-wider leading-none">
+                    Left (SX)
+                  </span>
+                  <div className="flex items-baseline gap-1 flex-wrap leading-tight">
+                    <strong
+                      className={`${
+                        activeLimbMode === 'SX' ? 'text-sm' : 'text-xs'
+                      } font-black text-slate-900 print:text-black`}
                     >
-                      {leftChange}
-                    </span>
-                  )}
-                </div>
-              </div>
-              <div>
-                <span className="text-red-700 text-[7.5px] font-extrabold block uppercase tracking-wider leading-none">
-                  Right (DX)
-                </span>
-                <div className="flex items-baseline gap-1 flex-wrap leading-tight">
-                  <strong className="text-xs font-black text-slate-900 print:text-black">
-                    {rightFormatted}{' '}
-                    {rightFormatted !== 'N/D' && (
-                      <span className="text-[8.5px] font-bold text-slate-600">{unit}</span>
+                      {leftFormatted}{' '}
+                      {leftFormatted !== 'N/D' && (
+                        <span className="text-[8.5px] font-bold text-slate-600">{unit}</span>
+                      )}
+                    </strong>
+                    {leftChange && (
+                      <span
+                        className={`text-[7px] font-extrabold px-1 rounded border leading-tight ${
+                          leftChange.startsWith('↓')
+                            ? 'text-amber-700 bg-amber-50 print:bg-white border-amber-200'
+                            : 'text-emerald-700 bg-emerald-50 print:bg-white border-emerald-200'
+                        }`}
+                      >
+                        {leftChange}
+                      </span>
                     )}
-                  </strong>
-                  {rightChange && (
-                    <span
-                      className={`text-[7px] font-extrabold px-1 rounded border leading-tight ${
-                        rightChange.startsWith('↓')
-                          ? 'text-amber-700 bg-amber-50 print:bg-white border-amber-200'
-                          : 'text-emerald-700 bg-emerald-50 print:bg-white border-emerald-200'
-                      }`}
-                    >
-                      {rightChange}
-                    </span>
-                  )}
+                  </div>
                 </div>
-              </div>
+              )}
+
+              {showRightSummary && (
+                <div>
+                  <span className="text-red-700 text-[7.5px] font-extrabold block uppercase tracking-wider leading-none">
+                    Right (DX)
+                  </span>
+                  <div className="flex items-baseline gap-1 flex-wrap leading-tight">
+                    <strong
+                      className={`${
+                        activeLimbMode === 'DX' ? 'text-sm' : 'text-xs'
+                      } font-black text-slate-900 print:text-black`}
+                    >
+                      {rightFormatted}{' '}
+                      {rightFormatted !== 'N/D' && (
+                        <span className="text-[8.5px] font-bold text-slate-600">{unit}</span>
+                      )}
+                    </strong>
+                    {rightChange && (
+                      <span
+                        className={`text-[7px] font-extrabold px-1 rounded border leading-tight ${
+                          rightChange.startsWith('↓')
+                            ? 'text-amber-700 bg-amber-50 print:bg-white border-amber-200'
+                            : 'text-emerald-700 bg-emerald-50 print:bg-white border-emerald-200'
+                        }`}
+                      >
+                        {rightChange}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           ) : (
             <div>
@@ -1306,7 +1513,7 @@ function ValdMetricCard({
             </div>
           )}
 
-          {/* BADGE ASIMMETRIA CALCOLATA DAI DATI REALI */}
+          {/* BADGE ASIMMETRIA (VISIBILE IN MODALITA' ENTRAMBE SX+DX) */}
           {asymmetry && (
             <div className="text-[7.5px] font-extrabold text-blue-800 leading-tight pt-0.5">
               Asym. <span className="font-black">{asymmetry}</span>
@@ -1320,7 +1527,7 @@ function ValdMetricCard({
         </div>
       </div>
 
-      {/* FOOTER CARD: REFERENCE SCIENTIFICA & RATIONALE COMPATTO (leading-tight) */}
+      {/* FOOTER CARD: REFERENCE SCIENTIFICA SINCRONIZZATA CON IL TEST + RATIONALE */}
       {showCitations && (
         <div className="pt-1 border-t border-slate-200">
           <div className="w-full bg-slate-50 print:bg-white border border-slate-200 rounded p-1.5 text-[9.5px] print:text-[8px] leading-tight text-slate-700 print:text-black">
@@ -1346,7 +1553,7 @@ function ValdMetricCard({
                   value={citation.rationale || ''}
                   onChange={(e) =>
                     onUpdateCitation &&
-                    onUpdateCitation(card.citationKey, { rationale: e.target.value })
+                    onUpdateCitation(citationKey, { rationale: e.target.value })
                   }
                   className="w-full bg-white border border-cyan-500 rounded p-1 text-[8px] text-slate-900 focus:outline-none"
                   placeholder="Scrivi il Rationale clinico personalizzato..."
@@ -1355,7 +1562,8 @@ function ValdMetricCard({
             ) : null}
 
             <div className="text-[9px] print:text-[7.5px] text-slate-700 print:text-black italic mt-0.5 leading-tight">
-              <strong className="not-italic text-slate-900 print:text-black">Rationale:</strong> {citation.rationale}
+              <strong className="not-italic text-slate-900 print:text-black">Rationale:</strong>{' '}
+              {citation.rationale}
             </div>
           </div>
         </div>
@@ -1369,6 +1577,7 @@ function buildDefaultReportBlocks(initialFinalComment = '') {
   const metricBlocks = DEFAULT_REPORT_CARDS.map((c) => ({
     id: c.id,
     type: 'metric',
+    testType: c.testType,
     title: c.title,
     iconKey:
       c.icon === TrendingDown
@@ -1380,7 +1589,7 @@ function buildDefaultReportBlocks(initialFinalComment = '') {
         : 'Activity',
     citationKey: c.citationKey,
     selectedParam: c.selectedParam,
-    parameters: c.parameters,
+    limbMode: c.limbMode || 'BOTH',
     colSpan: 1
   }));
 
@@ -1492,16 +1701,32 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
       if (savedBlocks) {
         const parsed = JSON.parse(savedBlocks);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          // Ricollega l'elenco parametri alle schede metriche
+          // Migra e ricollega le schede metriche alla gerarchia Step 1 -> Step 2 -> Step 3
           const hydrated = parsed.map((b) => {
             if (b.type === 'metric') {
               const matchDefault = DEFAULT_REPORT_CARDS.find((d) => d.id === b.id);
+              const inferredType =
+                b.testType ||
+                matchDefault?.testType ||
+                inferTestTypeFromParam(b.selectedParam, b.title);
+              const cat = getTestCategoryById(inferredType);
+              const normalizedParam = normalizeMetricForTestType(
+                cat.id,
+                b.selectedParam || matchDefault?.selectedParam
+              );
+              const metricMeta = getMetricMeta(cat.id, normalizedParam);
+              const isGenericOldTitle =
+                !b.title ||
+                b.title === 'Scheda Metrica Personalizzata' ||
+                b.title === 'Metrica Personalizzata';
               return {
                 ...b,
-                parameters:
-                  matchDefault?.parameters ||
-                  b.parameters ||
-                  DEFAULT_REPORT_CARDS.flatMap((c) => c.parameters)
+                testType: cat.id,
+                title: isGenericOldTitle ? cat.label : cat.label && !b.customTitle ? cat.label : b.title,
+                iconKey: b.iconKey || cat.iconKey,
+                citationKey: b.citationKey || cat.citationKey,
+                selectedParam: normalizedParam,
+                limbMode: metricMeta?.supportsLimb ? b.limbMode || 'BOTH' : 'BOTH'
               };
             }
             return b;
@@ -1657,6 +1882,25 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
     };
   }, [isOpen]);
 
+  const bodyMassKg = parseNum(activePatientObj?.peso_kg ?? activePatientObj?.peso) || 75;
+
+  // Mappa disponibilità dati reali per ciascuna categoria di Test (Step 1)
+  const testAvailabilityMap = useMemo(() => {
+    const map = {};
+    REPORT_TEST_CATEGORIES.forEach((cat) => {
+      map[cat.id] = hasRecordedDataForTestType(cat.id, supabaseTests, bodyMassKg);
+    });
+    return map;
+  }, [supabaseTests, bodyMassKg]);
+
+  const orderedTestCategories = useMemo(() => {
+    return [...REPORT_TEST_CATEGORIES].sort((a, b) => {
+      const aHas = testAvailabilityMap[a.id] ? 1 : 0;
+      const bHas = testAvailabilityMap[b.id] ? 1 : 0;
+      return bHas - aHas;
+    });
+  }, [testAvailabilityMap]);
+
   if (!isOpen) return null;
 
   // Aggiornamento Rationale / Citazione
@@ -1712,7 +1956,6 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
 
   const operatedKnee = formatKnee(activePatientObj?.lato_lesione);
   const dataIntervento = formatDate(activePatientObj?.data_intervento);
-  const bodyMassKg = parseNum(activePatientObj?.peso_kg ?? activePatientObj?.peso) || 75;
 
   // ==========================================================================
   // FUNZIONI DI GESTIONE E ORDINAMENTO LIBERO DEI BLOCCHI DEL REPORT
@@ -1764,12 +2007,61 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
     );
   };
 
+  // Step 1: Cambio Test -> aggiorna titolo scheda (in A4 e sidebar), filtra metriche e sincronizza bibliografia
+  const handleCardTestTypeChange = (cardId, newTestType) => {
+    const cat = getTestCategoryById(newTestType);
+    const bestMetric =
+      cat.metrics.find((m) =>
+        supabaseTests.some(
+          (t) => extractParamFromSingleTest(t, m.id, bodyMassKg, cat.id) !== null
+        )
+      ) || cat.metrics[0];
+
+    persistBlocks(
+      reportBlocks.map((b) =>
+        b.id === cardId
+          ? {
+              ...b,
+              testType: cat.id,
+              title: cat.label,
+              customTitle: false,
+              iconKey: cat.iconKey,
+              citationKey: cat.citationKey,
+              selectedParam: bestMetric.id,
+              limbMode: 'BOTH'
+            }
+          : b
+      )
+    );
+  };
+
+  // Step 2: Cambio Metrica -> aggiorna selectedParam e resetta limbMode se singolo valore
   const handleCardParamChange = (cardId, newParamId) => {
-    handleUpdateBlockField(cardId, 'selectedParam', newParamId);
+    persistBlocks(
+      reportBlocks.map((b) => {
+        if (b.id !== cardId) return b;
+        const activeType = b.testType || inferTestTypeFromParam(newParamId, b.title);
+        const meta = getMetricMeta(activeType, newParamId);
+        return {
+          ...b,
+          selectedParam: newParamId,
+          limbMode: meta?.supportsLimb ? b.limbMode || 'BOTH' : 'BOTH'
+        };
+      })
+    );
+  };
+
+  // Step 3: Cambio Modalità Arto (BOTH | SX | DX)
+  const handleCardLimbModeChange = (cardId, newLimbMode) => {
+    handleUpdateBlockField(cardId, 'limbMode', newLimbMode);
   };
 
   const handleCardTitleChange = (cardId, newTitle) => {
-    handleUpdateBlockField(cardId, 'title', newTitle);
+    persistBlocks(
+      reportBlocks.map((b) =>
+        b.id === cardId ? { ...b, title: newTitle, customTitle: true } : b
+      )
+    );
   };
 
   // Aggiunge una Nota Libera in una posizione specifica (es. in cima, dopo un blocco, o prima del commento finale)
@@ -1816,16 +2108,25 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
     persistBlocks(next);
   };
 
-  // Aggiunge una nuova Scheda Metrica
+  // Aggiunge una nuova Scheda Grafico pre-selezionando il primo Test che ha dati reali per il paziente
   const handleAddMetricCard = () => {
+    const chosenCategory = orderedTestCategories[0] || REPORT_TEST_CATEGORIES[0];
+    const bestMetric =
+      chosenCategory.metrics.find((m) =>
+        supabaseTests.some(
+          (t) => extractParamFromSingleTest(t, m.id, bodyMassKg, chosenCategory.id) !== null
+        )
+      ) || chosenCategory.metrics[0];
+
     const newCard = {
       id: `card-${Date.now()}`,
       type: 'metric',
-      title: 'Scheda Metrica Personalizzata',
-      iconKey: 'Activity',
-      citationKey: 'lsiQuad',
-      selectedParam: 'quad_max_force_lr',
-      parameters: DEFAULT_REPORT_CARDS.flatMap((c) => c.parameters),
+      testType: chosenCategory.id,
+      title: chosenCategory.label,
+      iconKey: chosenCategory.iconKey,
+      citationKey: chosenCategory.citationKey,
+      selectedParam: bestMetric.id,
+      limbMode: 'BOTH',
       colSpan: 1
     };
     const next = [...reportBlocks];
@@ -2157,20 +2458,75 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
                         </div>
                       </div>
 
-                      {/* Se è una Scheda Metrica: selettore parametro */}
-                      {isMetric && (
-                        <select
-                          value={block.selectedParam}
-                          onChange={(e) => handleCardParamChange(block.id, e.target.value)}
-                          className="w-full bg-slate-950 text-cyan-300 border border-slate-700 rounded-lg p-1.5 text-[11px] font-bold"
-                        >
-                          {(block.parameters || DEFAULT_REPORT_CARDS.flatMap((c) => c.parameters)).map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.label}
-                            </option>
-                          ))}
-                        </select>
-                      )}
+                      {/* Se è una Scheda Metrica: selezione gerarchica Step 1 (Test) -> Step 2 (Metrica) -> Step 3 (Arto) */}
+                      {isMetric && (() => {
+                        const activeType =
+                          block.testType || inferTestTypeFromParam(block.selectedParam, block.title);
+                        const cat = getTestCategoryById(activeType);
+                        const activeParam = normalizeMetricForTestType(activeType, block.selectedParam);
+                        const metricMeta = getMetricMeta(activeType, activeParam);
+                        const activeLimb = block.limbMode === 'SX' || block.limbMode === 'DX' ? block.limbMode : 'BOTH';
+
+                        return (
+                          <div className="space-y-1.5">
+                            <select
+                              value={activeType}
+                              onChange={(e) => handleCardTestTypeChange(block.id, e.target.value)}
+                              className="w-full bg-slate-950 text-white border border-slate-700 rounded-lg p-1.5 text-[11px] font-bold"
+                              title="Step 1: Test Clinico"
+                            >
+                              {orderedTestCategories.map((c) => {
+                                const hasData = Boolean(testAvailabilityMap[c.id]);
+                                return (
+                                  <option key={c.id} value={c.id}>
+                                    {hasData ? `✓ ${c.label}` : `○ ${c.label} (N/D)`}
+                                  </option>
+                                );
+                              })}
+                            </select>
+
+                            <select
+                              value={activeParam}
+                              onChange={(e) => handleCardParamChange(block.id, e.target.value)}
+                              className="w-full bg-slate-950 text-cyan-300 border border-slate-700 rounded-lg p-1.5 text-[11px] font-bold"
+                              title="Step 2: Metrica Specifica del Test"
+                            >
+                              {cat.metrics.map((m) => (
+                                <option key={m.id} value={m.id}>
+                                  {m.label}
+                                </option>
+                              ))}
+                            </select>
+
+                            {metricMeta?.supportsLimb && (
+                              <div className="grid grid-cols-3 gap-1 bg-slate-950 p-1 rounded-lg border border-slate-700">
+                                {[
+                                  { id: 'BOTH', label: 'Entrambe SX+DX' },
+                                  { id: 'SX', label: 'Solo SX' },
+                                  { id: 'DX', label: 'Solo DX' }
+                                ].map((opt) => (
+                                  <button
+                                    key={opt.id}
+                                    type="button"
+                                    onClick={() => handleCardLimbModeChange(block.id, opt.id)}
+                                    className={`py-1 px-1.5 rounded text-[9px] font-bold transition-colors cursor-pointer ${
+                                      activeLimb === opt.id
+                                        ? opt.id === 'SX'
+                                          ? 'bg-blue-600 text-white'
+                                          : opt.id === 'DX'
+                                          ? 'bg-red-600 text-white'
+                                          : 'bg-cyan-600 text-white'
+                                        : 'text-slate-400 hover:text-white'
+                                    }`}
+                                  >
+                                    {opt.label}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
 
                       {/* Se è una Nota Libera o il Commento Finale: textarea diretta */}
                       {(isNote || isFinal) && (
@@ -2377,10 +2733,13 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
                         tests={supabaseTests}
                         selectedTest={selectedTest}
                         bodyMassKg={bodyMassKg}
+                        testAvailabilityMap={testAvailabilityMap}
                         showCitations={showCitations}
                         citationsMap={citationsMap}
                         onUpdateCitation={handleUpdateCitation}
+                        onChangeTestType={handleCardTestTypeChange}
                         onChangeParam={handleCardParamChange}
+                        onChangeLimbMode={handleCardLimbModeChange}
                         onChangeTitle={handleCardTitleChange}
                         onMoveBlock={handleMoveBlock}
                         onToggleColSpan={handleToggleColSpan}
