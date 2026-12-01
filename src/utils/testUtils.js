@@ -1387,7 +1387,14 @@ export function sortTestsByDate(tests) {
   const flat = tests.flat(Infinity).filter(t => t && typeof t === 'object' && !Array.isArray(t));
   if (flat.length === 0) return [];
 
-  const sorted = [...flat].sort((a, b) => getTestTimestamp(a) - getTestTimestamp(b));
+  const sorted = [...flat].sort((a, b) => {
+    const diff = getTestTimestamp(a) - getTestTimestamp(b);
+    if (diff !== 0) return diff;
+    const ca = a?.created_at ? new Date(a.created_at).getTime() : 0;
+    const cb = b?.created_at ? new Date(b.created_at).getTime() : 0;
+    if (ca !== cb && !isNaN(ca) && !isNaN(cb)) return ca - cb;
+    return (Number(a?.num) || 0) - (Number(b?.num) || 0);
+  });
 
   return sorted.map((t, idx) => {
     const num = idx + 1;

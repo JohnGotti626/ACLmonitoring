@@ -493,14 +493,14 @@ export function extractParamFromSingleTest(test, paramId, bodyMassKg = 75) {
 
     // --- CARD 6: KNEE EXTENSION SEATED (QUADRICIPITE) ---
     case 'quad_max_force_lr': {
-      const l = parseNum(test.quadSano ?? test.iso_leg_ext_sx);
-      const r = parseNum(test.quadOp ?? test.iso_leg_ext_dx);
+      const l = parseNum(test.quadSano ?? test.iso_leg_ext_sx ?? test.legExtSX);
+      const r = parseNum(test.quadOp ?? test.iso_leg_ext_dx ?? test.legExtDX);
       if (l === null && r === null) return null;
       return { isDual: true, left: l, right: r, unit: 'N', decimals: 0, yMin: 0, yMax: 1000 };
     }
     case 'quad_force_rel': {
-      const l = parseNum(test.quadSano ?? test.iso_leg_ext_sx);
-      const r = parseNum(test.quadOp ?? test.iso_leg_ext_dx);
+      const l = parseNum(test.quadSano ?? test.iso_leg_ext_sx ?? test.legExtSX);
+      const r = parseNum(test.quadOp ?? test.iso_leg_ext_dx ?? test.legExtDX);
       if (l === null && r === null) return null;
       return {
         isDual: true,
@@ -513,13 +513,13 @@ export function extractParamFromSingleTest(test, paramId, bodyMassKg = 75) {
       };
     }
     case 'quad_lsi_pct': {
-      let lsi = parseNum(test.lsiQuad ?? test.lsi_quad_calculated);
-      if (lsi === null) {
-        const l = parseNum(test.quadSano ?? test.iso_leg_ext_sx);
-        const r = parseNum(test.quadOp ?? test.iso_leg_ext_dx);
-        if (l !== null && r !== null) {
-          lsi = parseFloat(((Math.min(l, r) / Math.max(l, r)) * 100).toFixed(1));
-        }
+      const l = parseNum(test.quadSano ?? test.iso_leg_ext_sx ?? test.legExtSX);
+      const r = parseNum(test.quadOp ?? test.iso_leg_ext_dx ?? test.legExtDX);
+      let lsi = null;
+      if (l !== null && r !== null && Math.max(l, r) > 0) {
+        lsi = parseFloat(((Math.min(l, r) / Math.max(l, r)) * 100).toFixed(1));
+      } else {
+        lsi = parseNum(test.lsiQuad ?? test.lsi_quad_calculated);
       }
       if (lsi === null) return null;
       return { isDual: false, single: lsi, unit: '%', decimals: 1, yMin: 40, yMax: 105 };
@@ -527,14 +527,14 @@ export function extractParamFromSingleTest(test, paramId, bodyMassKg = 75) {
 
     // --- CARD 7: KNEE FLEXION PRONE (ISCHIOCRURALI) ---
     case 'flex_max_force_lr': {
-      const l = parseNum(test.flexSano ?? test.iso_leg_curl_sx);
-      const r = parseNum(test.flexOp ?? test.iso_leg_curl_dx);
+      const l = parseNum(test.flexSano ?? test.iso_leg_curl_sx ?? test.legCurlSX);
+      const r = parseNum(test.flexOp ?? test.iso_leg_curl_dx ?? test.legCurlDX);
       if (l === null && r === null) return null;
       return { isDual: true, left: l, right: r, unit: 'N', decimals: 0, yMin: 0, yMax: 500 };
     }
     case 'flex_force_rel': {
-      const l = parseNum(test.flexSano ?? test.iso_leg_curl_sx);
-      const r = parseNum(test.flexOp ?? test.iso_leg_curl_dx);
+      const l = parseNum(test.flexSano ?? test.iso_leg_curl_sx ?? test.legCurlSX);
+      const r = parseNum(test.flexOp ?? test.iso_leg_curl_dx ?? test.legCurlDX);
       if (l === null && r === null) return null;
       return {
         isDual: true,
@@ -547,22 +547,22 @@ export function extractParamFromSingleTest(test, paramId, bodyMassKg = 75) {
       };
     }
     case 'flex_lsi_pct': {
-      let lsi = parseNum(test.lsiFlex ?? test.lsi_curl_calculated);
-      if (lsi === null) {
-        const l = parseNum(test.flexSano ?? test.iso_leg_curl_sx);
-        const r = parseNum(test.flexOp ?? test.iso_leg_curl_dx);
-        if (l !== null && r !== null) {
-          lsi = parseFloat(((Math.min(l, r) / Math.max(l, r)) * 100).toFixed(1));
-        }
+      const l = parseNum(test.flexSano ?? test.iso_leg_curl_sx ?? test.legCurlSX);
+      const r = parseNum(test.flexOp ?? test.iso_leg_curl_dx ?? test.legCurlDX);
+      let lsi = null;
+      if (l !== null && r !== null && Math.max(l, r) > 0) {
+        lsi = parseFloat(((Math.min(l, r) / Math.max(l, r)) * 100).toFixed(1));
+      } else {
+        lsi = parseNum(test.lsiFlex ?? test.lsi_curl_calculated);
       }
       if (lsi === null) return null;
       return { isDual: false, single: lsi, unit: '%', decimals: 1, yMin: 40, yMax: 105 };
     }
     case 'hq_ratio_pct': {
-      const fOp = parseNum(test.flexOp ?? test.iso_leg_curl_dx);
-      const qOp = parseNum(test.quadOp ?? test.iso_leg_ext_dx);
-      const fSano = parseNum(test.flexSano ?? test.iso_leg_curl_sx);
-      const qSano = parseNum(test.quadSano ?? test.iso_leg_ext_sx);
+      const fOp = parseNum(test.flexOp ?? test.iso_leg_curl_dx ?? test.legCurlDX);
+      const qOp = parseNum(test.quadOp ?? test.iso_leg_ext_dx ?? test.legExtDX);
+      const fSano = parseNum(test.flexSano ?? test.iso_leg_curl_sx ?? test.legCurlSX);
+      const qSano = parseNum(test.quadSano ?? test.iso_leg_ext_sx ?? test.legExtSX);
       const lRatio = fSano !== null && qSano !== null && qSano > 0 ? parseFloat(((fSano / qSano) * 100).toFixed(1)) : null;
       const rRatio = fOp !== null && qOp !== null && qOp > 0 ? parseFloat(((fOp / qOp) * 100).toFixed(1)) : null;
       if (lRatio === null && rRatio === null) return null;
@@ -581,12 +581,26 @@ export function extractParamFromSingleTest(test, paramId, bodyMassKg = 75) {
       return { isDual: false, single: parseFloat((f / bm).toFixed(1)), unit: 'N/kg', decimals: 1, yMin: 15, yMax: 55 };
     }
     case 'single_hop_lsi': {
-      const sh = parseNum(test.lsiSingleHop ?? test.lsi_single_hop);
+      let sh = parseNum(test.lsiSingleHop ?? test.lsi_single_hop);
+      if (sh === null) {
+        const l = parseNum(test.singleHopSX ?? test.single_hop_sx);
+        const r = parseNum(test.singleHopDX ?? test.single_hop_dx);
+        if (l !== null && r !== null && Math.max(l, r) > 0) {
+          sh = parseFloat(((Math.min(l, r) / Math.max(l, r)) * 100).toFixed(1));
+        }
+      }
       if (sh === null) return null;
       return { isDual: false, single: sh, unit: '%', decimals: 1, yMin: 50, yMax: 105 };
     }
     case 'triple_hop_lsi': {
-      const th = parseNum(test.lsiTripleHop ?? test.lsi_triple_hop);
+      let th = parseNum(test.lsiTripleHop ?? test.lsi_triple_hop);
+      if (th === null) {
+        const l = parseNum(test.tripleHopSX ?? test.triple_hop_sx);
+        const r = parseNum(test.tripleHopDX ?? test.triple_hop_dx);
+        if (l !== null && r !== null && Math.max(l, r) > 0) {
+          th = parseFloat(((Math.min(l, r) / Math.max(l, r)) * 100).toFixed(1));
+        }
+      }
       if (th === null) return null;
       return { isDual: false, single: th, unit: '%', decimals: 1, yMin: 50, yMax: 105 };
     }
@@ -597,14 +611,14 @@ export function extractParamFromSingleTest(test, paramId, bodyMassKg = 75) {
 }
 
 /**
- * Risolve i dati reali per una scheda fino alla sessione selezionata (`selectedTest`),
- * applicando il lookback cronologico persistente se la sessione corrente non ha registrato
- * quello specifico parametro, e calcolando il delta % rispetto alla sessione valida precedente.
+ * Risolve i dati reali per una scheda ordinando tutte le sessioni valide in ordine
+ * CRONOLOGICO CRESCENTE e selezionando rigorosamente l'ULTIMA sessione valida
+ * (`latestSession = validSessions[validSessions.length - 1]`) per il riepilogo a sinistra
+ * (LEFT SX, RIGHT DX, Asym. %) e il delta % rispetto alla penultima rilevazione.
  */
 function resolveCardMetricData(paramId, selectedTest, allSortedTests, bodyMassKg = 75) {
-  const validTests = Array.isArray(allSortedTests) ? allSortedTests : [];
-  if (validTests.length === 0) {
-    // Determina comunque l'unità corretta anche senza dati registrati
+  const sortedTests = sortTestsByDate(Array.isArray(allSortedTests) ? allSortedTests : []);
+  if (sortedTests.length === 0) {
     const dummyUnits = {
       sl_dj_rsi: 'm/s',
       sl_dj_ct: 'ms',
@@ -664,197 +678,226 @@ function resolveCardMetricData(paramId, selectedTest, allSortedTests, bodyMassKg
     };
   }
 
-  // Individua l'indice del test selezionato (o l'ultimo test disponibile)
-  const selectedIdx = selectedTest
-    ? validTests.findIndex((t) => String(t.id) === String(selectedTest.id))
-    : validTests.length - 1;
-  const maxIdx = selectedIdx >= 0 ? selectedIdx : validTests.length - 1;
-
-  // Estrai la serie storica di tutti i test in cui la metrica è presente
-  const series = [];
-  validTests.forEach((t, idx) => {
+  // 1. Filtra tutte le sessioni con valori validi per questa metrica (già ordinate dal più vecchio al più recente)
+  const validSessions = [];
+  sortedTests.forEach((t, idx) => {
     const extracted = extractParamFromSingleTest(t, paramId, bodyMassKg);
     if (extracted) {
-      series.push({
+      validSessions.push({
         testIdx: idx,
         testId: t.id,
+        data_valutazione: t.data_valutazione || null,
         date: t.date || t.data_valutazione || `Test #${idx + 1}`,
-        label: t.label || `Test #${idx + 1}`,
+        label: t.session_name || t.label || `Test #${idx + 1}`,
         ...extracted
       });
     }
   });
 
-  // Trova l'ultima rilevazione valida <= maxIdx (oppure l'ultima assoluta se registrata dopo)
-  const candidatesUpToSelected = series.filter((s) => s.testIdx <= maxIdx);
-  const currentEntry =
-    candidatesUpToSelected.length > 0
-      ? candidatesUpToSelected[candidatesUpToSelected.length - 1]
-      : series.length > 0
-      ? series[series.length - 1]
-      : null;
-
-  if (!currentEntry) {
+  if (validSessions.length === 0) {
     return resolveCardMetricData(paramId, null, [], bodyMassKg);
   }
 
-  // Trova la rilevazione immediatamente precedente per il calcolo del delta %
-  const currentSeriesPos = series.findIndex((s) => s.testId === currentEntry.testId);
-  const prevEntry = currentSeriesPos > 0 ? series[currentSeriesPos - 1] : null;
+  // 2. Seleziona rigorosamente l'ULTIMO elemento cronologico (valutazione più recente)
+  const latestSession = validSessions[validSessions.length - 1];
+  const prevEntry = validSessions.length > 1 ? validSessions[validSessions.length - 2] : null;
+  const newestOverallTest = sortedTests[sortedTests.length - 1];
 
-  if (currentEntry.isDual) {
-    const leftChange = prevEntry ? calcDeltaPct(currentEntry.left, prevEntry.left) : null;
-    const rightChange = prevEntry ? calcDeltaPct(currentEntry.right, prevEntry.right) : null;
-    const asymmetry = calcAsymmetryBadge(currentEntry.left, currentEntry.right);
+  if (latestSession.isDual) {
+    const leftChange = prevEntry ? calcDeltaPct(latestSession.left, prevEntry.left) : null;
+    const rightChange = prevEntry ? calcDeltaPct(latestSession.right, prevEntry.right) : null;
+    const asymmetry = calcAsymmetryBadge(latestSession.left, latestSession.right);
 
     return {
       hasData: true,
       isDual: true,
-      leftFormatted: formatNum(currentEntry.left, currentEntry.decimals),
-      rightFormatted: formatNum(currentEntry.right, currentEntry.decimals),
-      unit: currentEntry.unit,
+      leftFormatted: formatNum(latestSession.left, latestSession.decimals),
+      rightFormatted: formatNum(latestSession.right, latestSession.decimals),
+      unit: latestSession.unit,
       leftChange,
       rightChange,
       asymmetry,
-      sourceDate: currentEntry.date,
-      isHistoricalFallback: currentEntry.testIdx !== maxIdx,
-      series,
-      yMin: currentEntry.yMin,
-      yMax: currentEntry.yMax,
-      decimals: currentEntry.decimals
+      sourceDate: latestSession.date,
+      isHistoricalFallback:
+        newestOverallTest && String(latestSession.testId) !== String(newestOverallTest.id),
+      series: validSessions,
+      yMin: latestSession.yMin,
+      yMax: latestSession.yMax,
+      decimals: latestSession.decimals
     };
   } else {
-    const singleChange = prevEntry ? calcDeltaPct(currentEntry.single, prevEntry.single) : null;
+    const singleChange = prevEntry ? calcDeltaPct(latestSession.single, prevEntry.single) : null;
     return {
       hasData: true,
       isDual: false,
-      leftFormatted: formatNum(currentEntry.single, currentEntry.decimals),
+      leftFormatted: formatNum(latestSession.single, latestSession.decimals),
       rightFormatted: null,
-      unit: currentEntry.unit,
+      unit: latestSession.unit,
       leftChange: singleChange,
       rightChange: null,
       asymmetry: null,
-      sourceDate: currentEntry.date,
-      isHistoricalFallback: currentEntry.testIdx !== maxIdx,
-      series,
-      yMin: currentEntry.yMin,
-      yMax: currentEntry.yMax,
-      decimals: currentEntry.decimals
+      sourceDate: latestSession.date,
+      isHistoricalFallback:
+        newestOverallTest && String(latestSession.testId) !== String(newestOverallTest.id),
+      series: validSessions,
+      yMin: latestSession.yMin,
+      yMax: latestSession.yMax,
+      decimals: latestSession.decimals
     };
   }
 }
 
+function formatShortDateDDMM(entry, idx) {
+  const iso = entry?.data_valutazione;
+  if (typeof iso === 'string' && /^\d{4}-\d{2}-\d{2}/.test(iso)) {
+    const [, m, d] = iso.slice(0, 10).split('-');
+    return `${d}/${m}`;
+  }
+  const dStr = entry?.date;
+  if (typeof dStr === 'string' && dStr.includes('/')) {
+    const parts = dStr.split('→')[0].trim().split('/');
+    if (parts.length >= 2) {
+      return `${parts[0].padStart(2, '0')}/${parts[1].padStart(2, '0')}`;
+    }
+  }
+  return `T${idx + 1}`;
+}
+
 // ============================================================================
-// 4. MICRO-GRAFICO SVG BASATO ESCLUSIVAMENTE SUI DATI REALI SUPABASE (COMPACT 64px)
+// 4. MICRO-GRAFICO SVG CON PUNTI EVIDENTI, ETICHETTE STATICHE SX/DX E DATE DD/MM
 // ============================================================================
 function CardTrendChartSvg({ metricData }) {
-  const width = 230;
-  const height = 64;
-  const paddingLeft = 30;
-  const paddingRight = 48;
-  const paddingTop = 8;
-  const paddingBottom = 10;
+  const width = 270;
+  const height = 108;
+  const margin = { top: 18, right: 22, left: 26, bottom: 22 };
 
-  const { hasData, isDual, series = [], yMin = 0, yMax = 100, unit = '', decimals = 1 } = metricData || {};
+  const { hasData, isDual, series = [], yMin = 0, yMax = 100, unit = '', decimals = 1 } =
+    metricData || {};
 
   if (!hasData || series.length === 0) {
     return (
-      <div className="relative w-full h-[64px] bg-slate-50 print:bg-white border border-slate-200 rounded-lg p-1.5 flex flex-col items-center justify-center text-center font-sans">
-        <span className="text-[8.5px] font-bold text-slate-400 leading-tight">Nessun dato registrato</span>
+      <div className="relative w-full h-[108px] bg-slate-50 print:bg-white border border-slate-200 rounded-lg p-1.5 flex flex-col items-center justify-center text-center font-sans">
+        <span className="text-[8.5px] font-bold text-slate-400 leading-tight">
+          Nessun dato registrato
+        </span>
         <span className="text-[7px] text-slate-400 leading-tight">Batteria Test</span>
       </div>
     );
   }
 
-  // Calcola scala Y dinamica sui valori reali del paziente
+  // Calcola scala Y dinamica sui valori reali così i punti e le etichette non vengano mai tagliati
   const allVals = [];
   series.forEach((s) => {
     if (s.isDual) {
-      if (s.left !== null) allVals.push(s.left);
-      if (s.right !== null) allVals.push(s.right);
-    } else if (s.single !== null) {
+      if (s.left !== null && s.left !== undefined) allVals.push(s.left);
+      if (s.right !== null && s.right !== undefined) allVals.push(s.right);
+    } else if (s.single !== null && s.single !== undefined) {
       allVals.push(s.single);
     }
   });
 
   const dataMin = allVals.length > 0 ? Math.min(...allVals) : yMin;
   const dataMax = allVals.length > 0 ? Math.max(...allVals) : yMax;
+  const span = dataMax - dataMin;
 
-  const minScale = Math.max(0, Math.min(yMin, dataMin * 0.8));
-  const maxScale = Math.max(minScale + 0.1, Math.max(yMax, dataMax * 1.15));
+  let minScale;
+  let maxScale;
+  if (span > 0) {
+    minScale = Math.max(0, dataMin - span * 0.35);
+    maxScale = dataMax + span * 0.35;
+  } else {
+    const base = dataMax > 0 ? dataMax : yMax || 100;
+    minScale = Math.max(0, base * 0.72);
+    maxScale = base * 1.28;
+  }
+
   const range = maxScale - minScale > 0 ? maxScale - minScale : 1;
+  const plotW = width - margin.left - margin.right;
+  const plotH = height - margin.top - margin.bottom;
 
-  const yTicks = [
-    minScale,
-    minScale + range * 0.5,
-    maxScale
-  ].map((v) => (decimals === 0 ? Math.round(v) : Number(v.toFixed(decimals === 2 ? 1 : decimals))));
+  const yTicks = [minScale, minScale + range * 0.5, maxScale].map((v) =>
+    decimals === 0 ? Math.round(v) : Number(v.toFixed(decimals === 2 ? 1 : decimals))
+  );
 
-  const mapPoint = (val, i, total) => {
-    const x =
-      total > 1
-        ? paddingLeft + (i / (total - 1)) * (width - paddingLeft - paddingRight)
-        : (width - paddingLeft - paddingRight) / 2 + paddingLeft;
+  const getX = (i, total) =>
+    total > 1 ? margin.left + (i / (total - 1)) * plotW : margin.left + plotW / 2;
+
+  const getY = (val) => {
     const clamped = Math.min(maxScale, Math.max(minScale, val ?? minScale));
-    const y = height - paddingBottom - ((clamped - minScale) / range) * (height - paddingTop - paddingBottom);
-    return { x, y, val };
+    return height - margin.bottom - ((clamped - minScale) / range) * plotH;
   };
 
   const leftPoints = series
     .map((s, i) => {
       const v = s.isDual ? s.left : s.single;
-      return v !== null && v !== undefined ? mapPoint(v, i, series.length) : null;
+      if (v === null || v === undefined) return null;
+      return { x: getX(i, series.length), y: getY(v), val: v, idx: i };
     })
     .filter(Boolean);
 
   const rightPoints = isDual
     ? series
-        .map((s, i) => (s.right !== null && s.right !== undefined ? mapPoint(s.right, i, series.length) : null))
+        .map((s, i) => {
+          if (s.right === null || s.right === undefined) return null;
+          return { x: getX(i, series.length), y: getY(s.right), val: s.right, idx: i };
+        })
         .filter(Boolean)
     : [];
 
   const leftPoly = leftPoints.map((p) => `${p.x},${p.y}`).join(' ');
   const rightPoly = rightPoints.map((p) => `${p.x},${p.y}`).join(' ');
 
-  const normY1 = height - paddingBottom - 0.72 * (height - paddingTop - paddingBottom);
-  const normY2 = height - paddingBottom - 0.38 * (height - paddingTop - paddingBottom);
-
-  const lastLeft = leftPoints.length > 0 ? leftPoints[leftPoints.length - 1].val : null;
-  const lastRight = rightPoints.length > 0 ? rightPoints[rightPoints.length - 1].val : null;
-
   return (
-    <div className="relative w-full h-[64px] bg-[#f8fafc] print:bg-white border border-slate-200 rounded-lg p-0.5 font-sans">
-      <svg width="100%" height="62" viewBox={`0 0 ${width} ${height}`} className="overflow-visible">
-        {/* Banda Normativa Target */}
-        <rect
-          x={paddingLeft}
-          y={normY1}
-          width={width - paddingLeft - paddingRight}
-          height={Math.max(10, normY2 - normY1)}
-          fill="#e2e8f0"
-          opacity="0.65"
-          rx="2"
-        />
+    <div className="relative w-full bg-[#f8fafc] print:bg-white border border-slate-200 rounded-lg px-1 pt-1 pb-0.5 font-sans">
+      {/* Mini legenda compatta sopra l'area grafico per non coprire punti né etichette */}
+      <div className="flex items-center justify-between px-1 mb-0.5 leading-none">
+        <span className="text-[7px] font-bold text-slate-500 uppercase tracking-wider">
+          Trend ({series.length} {series.length === 1 ? 'val.' : 'val.'})
+        </span>
+        {isDual ? (
+          <div className="flex items-center gap-2 text-[7px] font-extrabold font-mono">
+            <span className="flex items-center gap-0.5 text-blue-800">
+              <span className="w-1.5 h-1.5 rounded-full bg-blue-600 inline-block" />
+              SX
+            </span>
+            <span className="flex items-center gap-0.5 text-red-800">
+              <span className="w-1.5 h-1.5 rounded-full bg-red-600 inline-block" />
+              DX
+            </span>
+            {unit && <span className="text-slate-500">({unit})</span>}
+          </div>
+        ) : (
+          <span className="text-[7px] font-extrabold font-mono text-slate-700">
+            {unit ? `Unità: ${unit}` : ''}
+          </span>
+        )}
+      </div>
 
+      <svg
+        width="100%"
+        height="96"
+        viewBox={`0 0 ${width} ${height}`}
+        className="overflow-visible block"
+      >
         {/* Griglia Asse Y */}
         {yTicks.map((tick, idx) => {
-          const yPos = height - paddingBottom - ((tick - minScale) / range) * (height - paddingTop - paddingBottom);
+          const yPos = getY(tick);
           return (
             <g key={idx}>
               <line
-                x1={paddingLeft}
+                x1={margin.left}
                 y1={yPos}
-                x2={width - paddingRight}
+                x2={width - margin.right}
                 y2={yPos}
-                stroke="#cbd5e1"
+                stroke="#e2e8f0"
                 strokeWidth="0.7"
                 strokeDasharray="2 2"
               />
               <text
-                x={paddingLeft - 3}
-                y={yPos + 2}
+                x={margin.left - 4}
+                y={yPos + 2.5}
                 textAnchor="end"
-                fontSize="6"
+                fontSize="6.5"
                 fill="#64748b"
                 fontWeight="700"
               >
@@ -864,14 +907,51 @@ function CardTrendChartSvg({ metricData }) {
           );
         })}
 
-        {/* Linee Dati Reali */}
+        {/* Linea Asse X & Tick Date (DD/MM) sotto ogni valutazione */}
+        <line
+          x1={margin.left}
+          y1={height - margin.bottom}
+          x2={width - margin.right}
+          y2={height - margin.bottom}
+          stroke="#cbd5e1"
+          strokeWidth="0.8"
+        />
+        {series.map((entry, i) => {
+          const xPos = getX(i, series.length);
+          const shortDate = formatShortDateDDMM(entry, i);
+          return (
+            <g key={`x-tick-${entry.testId || i}`}>
+              <line
+                x1={xPos}
+                y1={height - margin.bottom}
+                x2={xPos}
+                y2={height - margin.bottom + 3}
+                stroke="#94a3b8"
+                strokeWidth="0.8"
+              />
+              <text
+                x={xPos}
+                y={height - 5}
+                textAnchor="middle"
+                fontSize="7"
+                fill="#64748b"
+                fontWeight="700"
+                className="font-mono"
+              >
+                {shortDate}
+              </text>
+            </g>
+          );
+        })}
+
+        {/* Linee + Punti Circolari + Etichette Numeriche Permanenti */}
         {isDual ? (
           <>
             {leftPoints.length > 1 && (
               <polyline
                 fill="none"
                 stroke="#2563eb"
-                strokeWidth="1.8"
+                strokeWidth="1.9"
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 points={leftPoly}
@@ -881,17 +961,55 @@ function CardTrendChartSvg({ metricData }) {
               <polyline
                 fill="none"
                 stroke="#dc2626"
-                strokeWidth="1.8"
+                strokeWidth="1.9"
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 points={rightPoly}
               />
             )}
             {leftPoints.map((p, i) => (
-              <circle key={`l-${i}`} cx={p.x} cy={p.y} r="2.4" fill="#2563eb" stroke="#ffffff" strokeWidth="0.8" />
+              <g key={`l-${i}`}>
+                <circle
+                  cx={p.x}
+                  cy={p.y}
+                  r={3.5}
+                  fill="#2563eb"
+                  stroke="#ffffff"
+                  strokeWidth="1"
+                />
+                <text
+                  x={p.x}
+                  y={p.y}
+                  dy={-6}
+                  textAnchor="middle"
+                  fill="#1e3a8a"
+                  className="text-[9px] font-bold select-none"
+                >
+                  {formatNum(p.val, decimals)}
+                </text>
+              </g>
             ))}
             {rightPoints.map((p, i) => (
-              <circle key={`r-${i}`} cx={p.x} cy={p.y} r="2.4" fill="#dc2626" stroke="#ffffff" strokeWidth="0.8" />
+              <g key={`r-${i}`}>
+                <circle
+                  cx={p.x}
+                  cy={p.y}
+                  r={3.5}
+                  fill="#dc2626"
+                  stroke="#ffffff"
+                  strokeWidth="1"
+                />
+                <text
+                  x={p.x}
+                  y={p.y}
+                  dy={12}
+                  textAnchor="middle"
+                  fill="#7f1d1d"
+                  className="text-[9px] font-bold select-none"
+                >
+                  {formatNum(p.val, decimals)}
+                </text>
+              </g>
             ))}
           </>
         ) : (
@@ -900,44 +1018,37 @@ function CardTrendChartSvg({ metricData }) {
               <polyline
                 fill="none"
                 stroke="#0f172a"
-                strokeWidth="1.8"
+                strokeWidth="1.9"
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 points={leftPoly}
               />
             )}
             {leftPoints.map((p, i) => (
-              <circle key={`s-${i}`} cx={p.x} cy={p.y} r="2.5" fill="#0f172a" stroke="#ffffff" strokeWidth="0.8" />
+              <g key={`s-${i}`}>
+                <circle
+                  cx={p.x}
+                  cy={p.y}
+                  r={3.5}
+                  fill="#0f172a"
+                  stroke="#ffffff"
+                  strokeWidth="1"
+                />
+                <text
+                  x={p.x}
+                  y={p.y}
+                  dy={-6}
+                  textAnchor="middle"
+                  fill="#0f172a"
+                  className="text-[9px] font-bold select-none"
+                >
+                  {formatNum(p.val, decimals)}
+                </text>
+              </g>
             ))}
           </>
         )}
       </svg>
-
-      {/* Targhette Valore Finale con Unità di Misura Corretta */}
-      <div className="absolute right-1 top-1 flex flex-col gap-0.5 pointer-events-none">
-        {isDual ? (
-          <>
-            {lastLeft !== null && (
-              <span className="px-1 py-0.2 rounded-full bg-blue-50 text-blue-700 border border-blue-300 font-mono text-[6.5px] font-extrabold flex items-center gap-0.5 leading-tight">
-                <span className="w-1 h-1 rounded-full bg-blue-600"></span>
-                SX {formatNum(lastLeft, decimals)} {unit}
-              </span>
-            )}
-            {lastRight !== null && (
-              <span className="px-1 py-0.2 rounded-full bg-red-50 text-red-700 border border-red-300 font-mono text-[6.5px] font-extrabold flex items-center gap-0.5 leading-tight">
-                <span className="w-1 h-1 rounded-full bg-red-600"></span>
-                DX {formatNum(lastRight, decimals)} {unit}
-              </span>
-            )}
-          </>
-        ) : (
-          lastLeft !== null && (
-            <span className="px-1 py-0.2 rounded-full bg-slate-100 text-slate-800 border border-slate-300 font-mono text-[6.5px] font-extrabold leading-tight">
-              {formatNum(lastLeft, decimals)} {unit}
-            </span>
-          )
-        )}
-      </div>
     </div>
   );
 }
@@ -1504,17 +1615,14 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
     }
   };
 
-  // Seleziona automaticamente l'ultima sessione cronologica
+  // Seleziona automaticamente l'ultima sessione cronologica all'apertura o cambio paziente/storico
   useEffect(() => {
     if (supabaseTests.length > 0) {
-      const exists = supabaseTests.some((t) => String(t.id) === String(selectedSessionId));
-      if (!selectedSessionId || !exists) {
-        setSelectedSessionId(String(supabaseTests[supabaseTests.length - 1].id));
-      }
+      setSelectedSessionId(String(supabaseTests[supabaseTests.length - 1].id));
     } else {
       setSelectedSessionId('');
     }
-  }, [supabaseTests]);
+  }, [isOpen, selectedPatientId, supabaseTests]);
 
   const selectedTest =
     supabaseTests.find((t) => String(t.id) === String(selectedSessionId)) ||
