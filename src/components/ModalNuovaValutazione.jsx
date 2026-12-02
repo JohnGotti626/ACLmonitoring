@@ -60,7 +60,7 @@ const TEST_MODULES = [
   {
     id: 'CMJ_BILATERAL',
     testType: 'CMJ_BILATERALE',
-    title: 'CMJ Bilaterale',
+    title: 'CMJ Bipodalico',
     subtitle: 'Altezza, RSImod, Impulse L/R',
     category: 'Pliometria & Balistica',
     icon: Zap,
@@ -97,7 +97,7 @@ const TEST_MODULES = [
   {
     id: 'DJ_BILATERAL',
     testType: 'RSI_DROP_JUMP',
-    title: 'RSI Drop Jump',
+    title: 'Drop Jump Bipodalico',
     subtitle: 'GCT <250ms, RSI & Force Plates',
     category: 'Reattività Bipodalica',
     icon: Box,

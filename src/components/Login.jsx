@@ -135,7 +135,7 @@ export default function Login({ onOpenSqlModal }) {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="fisioterapista@clinic.it"
+                  placeholder="team@clinic.it"
                   className="w-full bg-slate-100 border border-slate-300/60 rounded-xl pl-10 pr-4 py-2.5 text-sm text-slate-800 font-semibold placeholder-slate-400 focus:outline-none focus:border-slate-500 transition-all"
                 />
               </div>

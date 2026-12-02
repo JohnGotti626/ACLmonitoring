@@ -25,7 +25,9 @@ import {
   GripVertical,
   FileText,
   Columns,
-  Maximize2
+  Maximize2,
+  Dumbbell,
+  Check
 } from 'lucide-react';
 import LogoN from './LogoN';
 import ModalLibreriaScientifica, { DEFAULT_BIBLIO_SOURCES } from './ModalLibreriaScientifica';
@@ -148,7 +150,7 @@ export const REPORT_TEST_CATEGORIES = [
   },
   {
     id: 'CMJ_BILATERALE',
-    label: 'CMJ Bilaterale',
+    label: 'CMJ Bipodalico',
     iconKey: 'Zap',
     citationKey: 'cmjRsiMod',
     metrics: [
@@ -174,7 +176,7 @@ export const REPORT_TEST_CATEGORIES = [
   },
   {
     id: 'DJ_BILATERALE',
-    label: 'Drop Jump Bilaterale',
+    label: 'Drop Jump Bipodalico',
     iconKey: 'TrendingDown',
     citationKey: 'lsiBrakingImpulse',
     metrics: [
@@ -323,7 +325,7 @@ export const DEFAULT_REPORT_CARDS = [
   {
     id: 'card-2',
     testType: 'DJ_BILATERALE',
-    title: 'Drop Jump Bilaterale',
+    title: 'Drop Jump Bipodalico',
     icon: TrendingDown,
     citationKey: 'lsiBrakingImpulse',
     selectedParam: 'dj_landing_force',
@@ -341,7 +343,7 @@ export const DEFAULT_REPORT_CARDS = [
   {
     id: 'card-4',
     testType: 'CMJ_BILATERALE',
-    title: 'CMJ Bilaterale',
+    title: 'CMJ Bipodalico',
     icon: Zap,
     citationKey: 'cmjRsiMod',
     selectedParam: 'cmj_jump_height',
@@ -589,9 +591,10 @@ export function extractParamFromSingleTest(
       return { isDual: true, left: l, right: r, unit: 'N·s', decimals: 1, yMin: 0, yMax: 180 };
     }
     case 'cmj_peak_power_bm': {
+      // Peak Power / BM nel database/tabella è già registrato direttamente in W/kg (es. 41.4, 44.2)
       const pp = parseNum(test.peakPower ?? test.peak_power_w ?? test.potenza_picco);
       if (pp === null) return null;
-      return { isDual: false, single: parseFloat((pp / bm).toFixed(1)), unit: 'W/kg', decimals: 1, yMin: 20, yMax: 80 };
+      return { isDual: false, single: parseFloat(pp.toFixed(1)), unit: 'W/kg', decimals: 1, yMin: 20, yMax: 80 };
     }
     case 'cmj_contraction_time': {
       const ct = parseNum(test.contractionTime ?? test.contraction_time_ms ?? test.tempo_contrazione);
@@ -1832,7 +1835,7 @@ function buildDefaultReportBlocks(initialFinalComment = '') {
     {
       id: 'block-final-comment',
       type: 'final_comment',
-      title: 'Commento Finale & Conclusioni del Fisioterapista',
+      title: 'Commento Finale & Conclusioni del Team',
       subtitle: 'Valutazione Funzionale & Indicazioni Operative',
       content: initialFinalComment || '',
       colSpan: 2
@@ -1844,6 +1847,348 @@ function buildDefaultReportBlocks(initialFinalComment = '') {
       colSpan: 2
     }
   ];
+}
+
+// ============================================================================
+// 5B. BLOCCHI AGGIUNTIVI: CHECKLIST CLINICA & TABELLA CARICHI DI LAVORO
+// ============================================================================
+function ReportChecklistBlock({
+  block,
+  index,
+  totalBlocks,
+  spanClass,
+  onDragStart,
+  onDragOver,
+  onDrop,
+  onUpdateField,
+  onMoveBlock,
+  onToggleColSpan,
+  onRemoveBlock,
+  onToggleItem,
+  onUpdateItemText,
+  onAddItem,
+  onRemoveItem
+}) {
+  const [newItemText, setNewItemText] = useState('');
+  const items = Array.isArray(block.items) ? block.items : [];
+  const completedCount = items.filter((it) => it.checked).length;
+
+  const handleSubmitNew = (e) => {
+    e.preventDefault();
+    if (!newItemText.trim()) return;
+    onAddItem(block.id, newItemText);
+    setNewItemText('');
+  };
+
+  return (
+    <div
+      draggable
+      onDragStart={() => onDragStart && onDragStart(index)}
+      onDragOver={(e) => onDragOver && onDragOver(e, index)}
+      onDrop={() => onDrop && onDrop(index)}
+      style={{ breakInside: 'avoid', pageBreakInside: 'avoid' }}
+      className={`print-report-section break-inside-avoid ${spanClass} p-2.5 print:p-2 bg-white print:bg-white text-slate-900 print:text-black border border-slate-200 print:border-slate-300 rounded-xl space-y-1.5 shadow-2xs print:shadow-none`}
+    >
+      <div className="flex items-center justify-between border-b border-slate-200 pb-1 gap-2">
+        <div className="flex items-center gap-1.5 min-w-0 flex-1">
+          <GripVertical className="w-3.5 h-3.5 text-slate-400 cursor-grab no-print shrink-0" />
+          <CheckSquare className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+          <input
+            type="text"
+            value={block.title || ''}
+            onChange={(e) => onUpdateField(block.id, 'title', e.target.value)}
+            placeholder="Checklist Clinica — Criteri Return to Sport"
+            className="font-extrabold text-slate-900 uppercase tracking-wider text-[8.5px] bg-transparent border-b border-transparent hover:border-slate-300 focus:border-cyan-600 focus:outline-none w-full no-print"
+          />
+          <span className="hidden print-only-inline font-extrabold text-slate-900 print:text-black uppercase tracking-wider text-[8.5px]">
+            {block.title || 'Checklist Clinica — Criteri Return to Sport'}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          <span className="text-[7px] font-mono font-bold px-1.5 py-0.5 rounded bg-emerald-50 print:bg-white text-emerald-800 print:text-black border border-emerald-200 print:border-slate-300">
+            {completedCount}/{items.length} OK
+          </span>
+          <div className="flex items-center gap-0.5 no-print">
+            <button
+              type="button"
+              onClick={() => onMoveBlock(index, -1)}
+              disabled={index === 0}
+              title="Sposta Su"
+              className="p-0.5 rounded hover:bg-slate-200 text-slate-600 disabled:opacity-25 cursor-pointer"
+            >
+              <ArrowUp className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onMoveBlock(index, 1)}
+              disabled={index === totalBlocks - 1}
+              title="Sposta Giù"
+              className="p-0.5 rounded hover:bg-slate-200 text-slate-600 disabled:opacity-25 cursor-pointer"
+            >
+              <ArrowDown className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onToggleColSpan(block.id)}
+              title={block.colSpan === 2 ? 'Riduci a 1 Colonna' : 'Espandi a 2 Colonne'}
+              className="px-1.5 py-0.5 rounded bg-slate-200 hover:bg-slate-300 text-slate-800 font-mono text-[7.5px] font-bold cursor-pointer"
+            >
+              {block.colSpan === 2 ? '2Col' : '1Col'}
+            </button>
+            <button
+              type="button"
+              onClick={() => onRemoveBlock(block.id)}
+              title="Rimuovi blocco Checklist"
+              className="p-0.5 text-slate-400 hover:text-rose-600 cursor-pointer"
+            >
+              <Trash2 className="w-3 h-3" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Lista Criteri con Checkbox crisp anche in stampa A4 */}
+      <div className="space-y-1">
+        {items.map((item) => (
+          <div
+            key={item.id}
+            className="flex items-center justify-between gap-2 py-0.5 border-b border-slate-100 last:border-b-0"
+          >
+            <div
+              role="checkbox"
+              aria-checked={Boolean(item.checked)}
+              onClick={() => onToggleItem(block.id, item.id)}
+              className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer select-none"
+            >
+              <div
+                className={`w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0 transition-colors ${
+                  item.checked
+                    ? 'bg-emerald-600 border-emerald-600 text-white print:bg-emerald-700 print:border-emerald-700'
+                    : 'bg-white border-slate-400 print:border-slate-600'
+                }`}
+              >
+                {item.checked && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+              </div>
+              <input
+                type="text"
+                value={item.text}
+                onClick={(e) => e.stopPropagation()}
+                onChange={(e) => onUpdateItemText(block.id, item.id, e.target.value)}
+                className={`w-full bg-transparent text-[8.5px] font-semibold focus:outline-none focus:border-b focus:border-cyan-500 no-print ${
+                  item.checked ? 'text-slate-900' : 'text-slate-700'
+                }`}
+              />
+              <span
+                className={`hidden print-only-inline text-[8.5px] leading-tight ${
+                  item.checked ? 'font-bold text-slate-900 print:text-black' : 'font-medium text-slate-700 print:text-black'
+                }`}
+              >
+                {item.text}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onRemoveItem(block.id, item.id)}
+              title="Elimina voce"
+              className="p-0.5 text-slate-400 hover:text-rose-600 cursor-pointer no-print shrink-0"
+            >
+              <Trash2 className="w-3 h-3" />
+            </button>
+          </div>
+        ))}
+      </div>
+
+      {/* Form inline "+ Aggiungi voce" nascosto in stampa */}
+      <form
+        onSubmit={handleSubmitNew}
+        className="flex items-center gap-1.5 pt-1 border-t border-slate-100 no-print print:hidden"
+      >
+        <input
+          type="text"
+          value={newItemText}
+          onChange={(e) => setNewItemText(e.target.value)}
+          placeholder="Nuovo criterio clinico RTS..."
+          className="flex-1 bg-slate-50 border border-slate-300 rounded-md px-2 py-1 text-[8.5px] text-slate-800 focus:border-cyan-500 focus:outline-none"
+        />
+        <button
+          type="submit"
+          className="px-2 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[8px] font-bold flex items-center gap-1 cursor-pointer shrink-0"
+        >
+          <Plus className="w-2.5 h-2.5" />
+          <span>Aggiungi voce</span>
+        </button>
+      </form>
+    </div>
+  );
+}
+
+function ReportWorkloadsBlock({
+  block,
+  index,
+  totalBlocks,
+  spanClass,
+  onDragStart,
+  onDragOver,
+  onDrop,
+  onUpdateField,
+  onMoveBlock,
+  onToggleColSpan,
+  onRemoveBlock,
+  onUpdateRow,
+  onAddRow,
+  onRemoveRow
+}) {
+  const rows = Array.isArray(block.rows) ? block.rows : [];
+
+  return (
+    <div
+      draggable
+      onDragStart={() => onDragStart && onDragStart(index)}
+      onDragOver={(e) => onDragOver && onDragOver(e, index)}
+      onDrop={() => onDrop && onDrop(index)}
+      style={{ breakInside: 'avoid', pageBreakInside: 'avoid' }}
+      className={`print-report-section break-inside-avoid ${spanClass} p-2.5 print:p-2 bg-white print:bg-white text-slate-900 print:text-black border border-slate-200 print:border-slate-300 rounded-xl space-y-1.5 shadow-2xs print:shadow-none`}
+    >
+      <div className="flex items-center justify-between border-b border-slate-200 pb-1 gap-2">
+        <div className="flex items-center gap-1.5 min-w-0 flex-1">
+          <GripVertical className="w-3.5 h-3.5 text-slate-400 cursor-grab no-print shrink-0" />
+          <Dumbbell className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+          <input
+            type="text"
+            value={block.title || ''}
+            onChange={(e) => onUpdateField(block.id, 'title', e.target.value)}
+            placeholder="Carichi di Lavoro — Strength & Conditioning"
+            className="font-extrabold text-slate-900 uppercase tracking-wider text-[8.5px] bg-transparent border-b border-transparent hover:border-slate-300 focus:border-cyan-600 focus:outline-none w-full no-print"
+          />
+          <span className="hidden print-only-inline font-extrabold text-slate-900 print:text-black uppercase tracking-wider text-[8.5px]">
+            {block.title || 'Carichi di Lavoro — Strength & Conditioning'}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0 no-print">
+          <button
+            type="button"
+            onClick={() => onMoveBlock(index, -1)}
+            disabled={index === 0}
+            title="Sposta Su"
+            className="p-0.5 rounded hover:bg-slate-200 text-slate-600 disabled:opacity-25 cursor-pointer"
+          >
+            <ArrowUp className="w-3 h-3" />
+          </button>
+          <button
+            type="button"
+            onClick={() => onMoveBlock(index, 1)}
+            disabled={index === totalBlocks - 1}
+            title="Sposta Giù"
+            className="p-0.5 rounded hover:bg-slate-200 text-slate-600 disabled:opacity-25 cursor-pointer"
+          >
+            <ArrowDown className="w-3 h-3" />
+          </button>
+          <button
+            type="button"
+            onClick={() => onToggleColSpan(block.id)}
+            title={block.colSpan === 2 ? 'Riduci a 1 Colonna' : 'Espandi a 2 Colonne'}
+            className="px-1.5 py-0.5 rounded bg-slate-200 hover:bg-slate-300 text-slate-800 font-mono text-[7.5px] font-bold cursor-pointer"
+          >
+            {block.colSpan === 2 ? '2Col' : '1Col'}
+          </button>
+          <button
+            type="button"
+            onClick={() => onRemoveBlock(block.id)}
+            title="Rimuovi blocco Carichi di Lavoro"
+            className="p-0.5 text-slate-400 hover:text-rose-600 cursor-pointer"
+          >
+            <Trash2 className="w-3 h-3" />
+          </button>
+        </div>
+      </div>
+
+      {/* Tabella Editoriale Compatta Carichi di Lavoro */}
+      <div className="overflow-hidden rounded-lg border border-slate-200 print:border-slate-300">
+        <table className="w-full text-left border-collapse text-[8.5px]">
+          <thead>
+            <tr className="bg-slate-100 print:bg-slate-100 text-slate-700 print:text-black border-b border-slate-200 print:border-slate-300">
+              <th className="py-1 px-2 font-extrabold uppercase tracking-wider w-[46%]">
+                Esercizio
+              </th>
+              <th className="py-1 px-2 font-extrabold uppercase tracking-wider w-[24%]">
+                Serie × Reps
+              </th>
+              <th className="py-1 px-2 font-extrabold uppercase tracking-wider">
+                Carico
+              </th>
+              <th className="py-1 px-1 w-6 no-print print:hidden" />
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100 print:divide-slate-200">
+            {rows.map((row) => (
+              <tr key={row.id} className="bg-white">
+                <td className="py-1 px-2 font-bold text-slate-900 print:text-black">
+                  <input
+                    type="text"
+                    value={row.exercise || ''}
+                    onChange={(e) => onUpdateRow(block.id, row.id, 'exercise', e.target.value)}
+                    placeholder="Nome esercizio..."
+                    className="w-full bg-transparent text-[8.5px] font-bold text-slate-900 focus:outline-none focus:border-b focus:border-cyan-500 no-print"
+                  />
+                  <span className="hidden print-only-inline font-bold">
+                    {row.exercise || '—'}
+                  </span>
+                </td>
+                <td className="py-1 px-2 font-mono font-semibold text-slate-700 print:text-black">
+                  <input
+                    type="text"
+                    value={row.setsReps || ''}
+                    onChange={(e) => onUpdateRow(block.id, row.id, 'setsReps', e.target.value)}
+                    placeholder="es. 4 × 6 reps"
+                    className="w-full bg-transparent font-mono text-[8.5px] font-semibold text-slate-700 focus:outline-none focus:border-b focus:border-cyan-500 no-print"
+                  />
+                  <span className="hidden print-only-inline font-mono">
+                    {row.setsReps || '—'}
+                  </span>
+                </td>
+                <td className="py-1 px-2 font-mono font-bold text-emerald-800 print:text-black">
+                  <input
+                    type="text"
+                    value={row.load || ''}
+                    onChange={(e) => onUpdateRow(block.id, row.id, 'load', e.target.value)}
+                    placeholder="es. 80 kg / 0.55 m/s"
+                    className="w-full bg-transparent font-mono text-[8.5px] font-bold text-emerald-800 focus:outline-none focus:border-b focus:border-cyan-500 no-print"
+                  />
+                  <span className="hidden print-only-inline font-mono font-bold">
+                    {row.load || '—'}
+                  </span>
+                </td>
+                <td className="py-1 px-1 text-right no-print print:hidden">
+                  <button
+                    type="button"
+                    onClick={() => onRemoveRow(block.id, row.id)}
+                    title="Elimina riga"
+                    className="p-0.5 text-slate-400 hover:text-rose-600 cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="pt-0.5 no-print print:hidden">
+        <button
+          type="button"
+          onClick={() => onAddRow(block.id)}
+          className="px-2 py-1 rounded-md bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-[8px] font-bold inline-flex items-center gap-1 cursor-pointer"
+        >
+          <Plus className="w-2.5 h-2.5" />
+          <span>Aggiungi esercizio</span>
+        </button>
+      </div>
+    </div>
+  );
 }
 
 // ============================================================================
@@ -1949,7 +2294,9 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
               const isGenericOldTitle =
                 !b.title ||
                 b.title === 'Scheda Metrica Personalizzata' ||
-                b.title === 'Metrica Personalizzata';
+                b.title === 'Metrica Personalizzata' ||
+                b.title === 'CMJ Bilaterale' ||
+                b.title === 'Drop Jump Bilaterale';
               return {
                 ...b,
                 testType: cat.id,
@@ -1959,6 +2306,15 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
                 selectedParam: normalizedParams[0],
                 selectedParams: normalizedParams,
                 limbMode: anyLimb ? b.limbMode || 'BOTH' : 'BOTH'
+              };
+            }
+            if (
+              b.type === 'final_comment' &&
+              b.title === 'Commento Finale & Conclusioni del Fisioterapista'
+            ) {
+              return {
+                ...b,
+                title: 'Commento Finale & Conclusioni del Team'
               };
             }
             return b;
@@ -2341,12 +2697,12 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
     persistBlocks(next);
   };
 
-  // Aggiunge o riporta in vista il blocco Commento Finale
+  // Aggiunge o riporta in vista il blocco Commento Finale del Team
   const handleAddFinalCommentBlock = () => {
     const newFinal = {
       id: `final-comment-${Date.now()}`,
       type: 'final_comment',
-      title: 'Commento Finale & Conclusioni del Fisioterapista',
+      title: 'Commento Finale & Conclusioni del Team',
       subtitle: 'Valutazione Funzionale & Indicazioni Operative',
       content: activePatientObj?.note_operative || '',
       colSpan: 2
@@ -2359,6 +2715,184 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
       next.push(newFinal);
     }
     persistBlocks(next);
+  };
+
+  // Aggiunge un blocco Checklist Clinica Return-to-Sport ordinabile e interattivo
+  const handleAddChecklistBlock = () => {
+    const newChecklist = {
+      id: `checklist-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      type: 'checklist',
+      title: 'Checklist Clinica — Criteri Return to Sport',
+      items: [
+        {
+          id: `chk-${Date.now()}-1`,
+          text: 'Corsa continua a 15 km/h senza dolore né gonfiore/versamento',
+          checked: false
+        },
+        {
+          id: `chk-${Date.now()}-2`,
+          text: 'Decelerazioni e cambi di direzione (COD) a 90°/180° controllati',
+          checked: false
+        },
+        {
+          id: `chk-${Date.now()}-3`,
+          text: 'Assenza di apprensione nei balzi reattivi monopodalici',
+          checked: false
+        },
+        {
+          id: `chk-${Date.now()}-4`,
+          text: "Rientro completo all'allenamento con il gruppo senza restrizioni",
+          checked: false
+        }
+      ],
+      colSpan: 2
+    };
+    const next = [...reportBlocks];
+    const finalIdx = next.findIndex((b) => b.type === 'final_comment' || b.type === 'bibliography');
+    if (finalIdx >= 0) {
+      next.splice(finalIdx, 0, newChecklist);
+    } else {
+      next.push(newChecklist);
+    }
+    persistBlocks(next);
+  };
+
+  // Aggiunge un blocco Tabella Carichi di Lavoro (Strength & Conditioning)
+  const handleAddWorkloadsBlock = () => {
+    const newWorkloads = {
+      id: `workloads-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      type: 'workloads',
+      title: 'Carichi di Lavoro — Strength & Conditioning',
+      rows: [
+        {
+          id: `wl-${Date.now()}-1`,
+          exercise: 'Back Squat / Trap Bar Deadlift',
+          setsReps: '4 × 6 reps',
+          load: '80% 1RM / 0.55 m/s'
+        },
+        {
+          id: `wl-${Date.now()}-2`,
+          exercise: 'Nordic Hamstring / Leg Curl',
+          setsReps: '3 × 8 reps',
+          load: 'Eccentrica controllata 3"'
+        },
+        {
+          id: `wl-${Date.now()}-3`,
+          exercise: 'Single Leg Press / Split Squat',
+          setsReps: '3 × 8 / lato',
+          load: '75% BW'
+        }
+      ],
+      colSpan: 2
+    };
+    const next = [...reportBlocks];
+    const finalIdx = next.findIndex((b) => b.type === 'final_comment' || b.type === 'bibliography');
+    if (finalIdx >= 0) {
+      next.splice(finalIdx, 0, newWorkloads);
+    } else {
+      next.push(newWorkloads);
+    }
+    persistBlocks(next);
+  };
+
+  const handleToggleChecklistItem = (blockId, itemId) => {
+    persistBlocks(
+      reportBlocks.map((b) =>
+        b.id === blockId
+          ? {
+              ...b,
+              items: (b.items || []).map((it) =>
+                it.id === itemId ? { ...it, checked: !it.checked } : it
+              )
+            }
+          : b
+      )
+    );
+  };
+
+  const handleUpdateChecklistItemText = (blockId, itemId, text) => {
+    persistBlocks(
+      reportBlocks.map((b) =>
+        b.id === blockId
+          ? {
+              ...b,
+              items: (b.items || []).map((it) => (it.id === itemId ? { ...it, text } : it))
+            }
+          : b
+      )
+    );
+  };
+
+  const handleAddChecklistItem = (blockId, text) => {
+    const trimmed = String(text || '').trim();
+    if (!trimmed) return;
+    persistBlocks(
+      reportBlocks.map((b) =>
+        b.id === blockId
+          ? {
+              ...b,
+              items: [
+                ...(b.items || []),
+                { id: `chk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, text: trimmed, checked: false }
+              ]
+            }
+          : b
+      )
+    );
+  };
+
+  const handleRemoveChecklistItem = (blockId, itemId) => {
+    persistBlocks(
+      reportBlocks.map((b) =>
+        b.id === blockId
+          ? { ...b, items: (b.items || []).filter((it) => it.id !== itemId) }
+          : b
+      )
+    );
+  };
+
+  const handleUpdateWorkloadRow = (blockId, rowId, field, value) => {
+    persistBlocks(
+      reportBlocks.map((b) =>
+        b.id === blockId
+          ? {
+              ...b,
+              rows: (b.rows || []).map((r) => (r.id === rowId ? { ...r, [field]: value } : r))
+            }
+          : b
+      )
+    );
+  };
+
+  const handleAddWorkloadRow = (blockId) => {
+    persistBlocks(
+      reportBlocks.map((b) =>
+        b.id === blockId
+          ? {
+              ...b,
+              rows: [
+                ...(b.rows || []),
+                {
+                  id: `wl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                  exercise: '',
+                  setsReps: '',
+                  load: ''
+                }
+              ]
+            }
+          : b
+      )
+    );
+  };
+
+  const handleRemoveWorkloadRow = (blockId, rowId) => {
+    persistBlocks(
+      reportBlocks.map((b) =>
+        b.id === blockId
+          ? { ...b, rows: (b.rows || []).filter((r) => r.id !== rowId) }
+          : b
+      )
+    );
   };
 
   // Aggiunge una nuova Scheda Grafico pre-selezionando il primo Test che ha dati reali (fino a 3 metriche)
@@ -2612,6 +3146,26 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
                   <Activity className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
                   <span>+ Scheda Grafico</span>
                 </button>
+
+                <button
+                  type="button"
+                  onClick={handleAddChecklistBlock}
+                  className="py-2 px-2.5 bg-slate-900 hover:bg-slate-800 text-emerald-300 border border-emerald-500/40 font-extrabold rounded-xl flex items-center justify-center gap-1.5 cursor-pointer transition-all"
+                  title="Aggiunge il blocco Checklist Clinica Return-to-Sport"
+                >
+                  <CheckSquare className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <span>+ Checklist Clinica</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleAddWorkloadsBlock}
+                  className="py-2 px-2.5 bg-slate-900 hover:bg-slate-800 text-amber-300 border border-amber-500/40 font-extrabold rounded-xl flex items-center justify-center gap-1.5 cursor-pointer transition-all"
+                  title="Aggiunge la tabella Carichi di Lavoro (Strength & Conditioning)"
+                >
+                  <Dumbbell className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <span>+ Carichi di Lavoro</span>
+                </button>
               </div>
               <p className="text-[10px] text-slate-400 leading-snug">
                 💡 Puoi anche cliccare <strong>"+ Nota"</strong> direttamente sopra qualsiasi scheda nel foglio A4 per inserire una nota subito sotto quella scheda.
@@ -2641,6 +3195,8 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
                   const isNote = block.type === 'note';
                   const isFinal = block.type === 'final_comment';
                   const isMetric = block.type === 'metric';
+                  const isChecklist = block.type === 'checklist';
+                  const isWorkloads = block.type === 'workloads';
                   const isIkdc = block.type === 'ikdc';
                   const isBiblio = block.type === 'bibliography';
 
@@ -2823,11 +3379,24 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
                           onChange={(e) => handleUpdateBlockField(block.id, 'content', e.target.value)}
                           placeholder={
                             isFinal
-                              ? 'Scrivi il commento finale / conclusioni cliniche del fisioterapista...'
+                              ? 'Scrivi il commento finale / conclusioni cliniche del Team...'
                               : 'Scrivi il contenuto di questa nota...'
                           }
                           className="w-full bg-slate-950 text-white border border-slate-700 rounded-lg p-2 text-[11px] leading-snug focus:border-cyan-500 focus:outline-none resize-y"
                         />
+                      )}
+
+                      {isChecklist && (
+                        <div className="text-[10px] text-emerald-300 font-mono">
+                          Checklist Clinica RTS ({(block.items || []).filter((i) => i.checked).length}/
+                          {(block.items || []).length} completate) — Modificabile direttamente sul foglio A4
+                        </div>
+                      )}
+
+                      {isWorkloads && (
+                        <div className="text-[10px] text-amber-300 font-mono">
+                          Tabella Carichi di Lavoro ({(block.rows || []).length} esercizi) — Modificabile sul foglio A4
+                        </div>
                       )}
 
                       {(isIkdc || isBiblio) && (
@@ -2934,6 +3503,12 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
                       <strong>{activePatientObj?.sport || 'N/D'}</strong>
                     </p>
                   </div>
+                </div>
+
+                <div className="text-right shrink-0">
+                  <span className="inline-flex items-center px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-[8.5px] font-extrabold uppercase tracking-wider text-slate-700 print:bg-white print:border-slate-300 print:text-black">
+                    Team Riabilitativo & Performance
+                  </span>
                 </div>
               </div>
 
@@ -3072,7 +3647,7 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
                               }
                               placeholder={
                                 isFinal
-                                  ? 'Commento Finale & Conclusioni del Fisioterapista'
+                                  ? 'Commento Finale & Conclusioni del Team'
                                   : 'Titolo Nota Clinica...'
                               }
                               className="font-extrabold text-slate-900 uppercase tracking-wider text-[8.5px] bg-transparent border-b border-transparent hover:border-slate-300 focus:border-cyan-600 focus:outline-none w-full no-print"
@@ -3080,7 +3655,7 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
                             <span className="hidden print-only-inline font-extrabold text-slate-900 print:text-black uppercase tracking-wider text-[8.5px]">
                               {block.title ||
                                 (isFinal
-                                  ? 'Commento Finale & Conclusioni del Fisioterapista'
+                                  ? 'Commento Finale & Conclusioni del Team'
                                   : 'Nota Clinica')}
                             </span>
                           </div>
@@ -3151,7 +3726,7 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
                           }
                           placeholder={
                             isFinal
-                              ? 'Digita qui il commento finale del fisioterapista, le conclusioni cliniche o le indicazioni per il ritorno in campo...'
+                              ? 'Digita qui il commento finale del Team, le conclusioni cliniche o le indicazioni per il ritorno in campo...'
                               : 'Digita qui la tua nota personalizzata (puoi spostare questo box ovunque nel report con le frecce ↑↓)...'
                           }
                           className="w-full bg-transparent text-slate-800 text-[9px] font-medium leading-tight focus:outline-none resize-y no-print"
@@ -3236,8 +3811,60 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
                     );
                   }
 
+                  if (block.type === 'checklist') {
+                    return (
+                      <ReportChecklistBlock
+                        key={block.id}
+                        block={block}
+                        index={index}
+                        totalBlocks={reportBlocks.length}
+                        spanClass={spanClass}
+                        onDragStart={handleDragStart}
+                        onDragOver={handleDragOver}
+                        onDrop={handleDrop}
+                        onUpdateField={handleUpdateBlockField}
+                        onMoveBlock={handleMoveBlock}
+                        onToggleColSpan={handleToggleColSpan}
+                        onRemoveBlock={handleRemoveBlock}
+                        onToggleItem={handleToggleChecklistItem}
+                        onUpdateItemText={handleUpdateChecklistItemText}
+                        onAddItem={handleAddChecklistItem}
+                        onRemoveItem={handleRemoveChecklistItem}
+                      />
+                    );
+                  }
+
+                  if (block.type === 'workloads') {
+                    return (
+                      <ReportWorkloadsBlock
+                        key={block.id}
+                        block={block}
+                        index={index}
+                        totalBlocks={reportBlocks.length}
+                        spanClass={spanClass}
+                        onDragStart={handleDragStart}
+                        onDragOver={handleDragOver}
+                        onDrop={handleDrop}
+                        onUpdateField={handleUpdateBlockField}
+                        onMoveBlock={handleMoveBlock}
+                        onToggleColSpan={handleToggleColSpan}
+                        onRemoveBlock={handleRemoveBlock}
+                        onUpdateRow={handleUpdateWorkloadRow}
+                        onAddRow={handleAddWorkloadRow}
+                        onRemoveRow={handleRemoveWorkloadRow}
+                      />
+                    );
+                  }
+
                   return null;
                 })}
+              </div>
+
+              {/* MICRO-NOTA STRUMENTAZIONE AD ALTA PRECISIONE (visibile su schermo e in stampa A4) */}
+              <div className="mt-2 pt-1.5 border-t border-slate-200/80 print:border-slate-300 text-center">
+                <p className="text-[8.5px] text-slate-500 print:text-slate-600 tracking-tight leading-snug">
+                  Valutazioni biomeccaniche e neuromuscolari acquisite mediante strumentazione ad alta precisione: Pedane di forza VALD ForceDecks, Dinamometro VALD Dynamo, Accelerometri Vitruve ed Encoder lineare GymAware.
+                </p>
               </div>
             </div>
           </div>

@@ -258,7 +258,7 @@ export function usePhaseProgress(testsHistory, selectedPhase, patient = null) {
         phaseKey: 'phase2',
         allowedSubTabs: ['LSI', 'FORZA', 'CMJ_BILATERAL'],
         checklistItems: [
-          { id: 'pogoJumpBilateral', label: 'Pogo Jump Bilaterale' },
+          { id: 'pogoJumpBilateral', label: 'Pogo Jump Bipodalico' },
           { id: 'landingControl', label: 'Landing Control' }
         ],
         cupsData: [
@@ -894,7 +894,7 @@ export default function TabBatteriaTest({
       },
       {
         id: 'CMJ_BILATERAL',
-        label: 'CMJ Bilaterale (Altezza, RSImod, Impulse SX/DX)',
+        label: 'CMJ Bipodalico (Altezza, RSImod, Impulse SX/DX)',
         isPopulated: hasVal(sess.jumpHeight, sess.contractionTime, sess.peakPower, sess.cmjDepth, sess.eccBrakingRfd, sess.concImpulseSX, sess.concImpulseDX, sess.eccBrakingSX, sess.eccBrakingDX)
       },
       {
@@ -904,7 +904,7 @@ export default function TabBatteriaTest({
       },
       {
         id: 'DJ_BILATERAL',
-        label: 'Drop Jump Bilaterale (RSI, GCT, Force Plates)',
+        label: 'Drop Jump Bipodalico (RSI, GCT, Force Plates)',
         isPopulated: hasVal(sess.djJumpHeight, sess.djContactTime, sess.rsiDropJump, sess.djTtpfMs, sess.djLandingPeakSX, sess.djLandingPeakDX, sess.djConcImpulseSX, sess.djConcImpulseDX)
       },
       {
@@ -1452,9 +1452,9 @@ export default function TabBatteriaTest({
   const allSubTabs = [
     { id: 'LSI', label: '⚡ Simmetrie & LSI (%)' },
     { id: 'FORZA', label: '🔥 Dominio della Forza' },
-    { id: 'CMJ_BILATERAL', label: '📈 CMJ Bilaterale' },
+    { id: 'CMJ_BILATERAL', label: '📈 CMJ Bipodalico' },
     { id: 'CMJ_SL', label: '🦶 CMJ Monopodalico' },
-    { id: 'DJ_BILATERAL', label: '📦 Drop Jump Bilaterale' },
+    { id: 'DJ_BILATERAL', label: '📦 Drop Jump Bipodalico' },
     { id: 'DJ_SL', label: '⚡ SL Drop Jump' }
   ];
   const visibleSubTabs = allSubTabs.filter(tab => !allowedSubTabs || allowedSubTabs.includes(tab.id));
