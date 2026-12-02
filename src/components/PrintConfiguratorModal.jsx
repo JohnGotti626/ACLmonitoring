@@ -155,8 +155,9 @@ export const REPORT_TEST_CATEGORIES = [
       { id: 'cmj_jump_height', label: 'Altezza Salto (cm)', supportsLimb: false },
       { id: 'cmj_rsi_mod', label: 'RSImod (m/s)', supportsLimb: false },
       { id: 'cmj_peak_power_bm', label: 'Peak Power / BM (W/kg)', supportsLimb: false },
-      { id: 'cmj_conc_impulse', label: 'Concentric Impulse SX vs DX (N·s)', supportsLimb: true },
-      { id: 'cmj_rfd_braking', label: 'Eccentric Braking RFD (N/s)', supportsLimb: false }
+      { id: 'cmj_contraction_time', label: 'Contraction Time (ms)', supportsLimb: false },
+      { id: 'cmj_rfd_braking', label: 'Eccentric Braking RFD (N/s)', supportsLimb: false },
+      { id: 'cmj_conc_impulse', label: 'Concentric Impulse SX vs DX (N·s)', supportsLimb: true }
     ]
   },
   {
@@ -212,8 +213,7 @@ export const REPORT_TEST_CATEGORIES = [
 const PARAM_LEGACY_ALIAS = {
   cmj_peak_power: 'cmj_peak_power_bm',
   cmj_jump_height_m: 'cmj_jump_height',
-  cmj_contraction_time: 'cmj_rsi_mod',
-  cmj_contraction_time_s: 'cmj_rsi_mod',
+  cmj_contraction_time_s: 'cmj_contraction_time',
   cmj_braking_impulse: 'cmj_conc_impulse',
   cmj_peak_velocity: 'cmj_peak_power_bm',
   cmj_depth: 'cmj_jump_height',
@@ -225,6 +225,54 @@ const PARAM_LEGACY_ALIAS = {
   dj_ttpf: 'dj_contact_time',
   sl_dj_braking: 'sl_dj_rsi'
 };
+
+export const MULTI_METRIC_PALETTE = [
+  {
+    stroke: '#2563eb',
+    labelFill: '#1e3a8a',
+    dotClass: 'bg-blue-600',
+    pillActiveClass: 'bg-blue-50 text-blue-900 border-blue-400',
+    boxClass: 'border-l-blue-600 bg-blue-50/40 print:bg-white'
+  },
+  {
+    stroke: '#059669',
+    labelFill: '#065f46',
+    dotClass: 'bg-emerald-600',
+    pillActiveClass: 'bg-emerald-50 text-emerald-900 border-emerald-400',
+    boxClass: 'border-l-emerald-600 bg-emerald-50/40 print:bg-white'
+  },
+  {
+    stroke: '#d97706',
+    labelFill: '#92400e',
+    dotClass: 'bg-amber-500',
+    pillActiveClass: 'bg-amber-50 text-amber-900 border-amber-400',
+    boxClass: 'border-l-amber-500 bg-amber-50/40 print:bg-white'
+  }
+];
+
+export function normalizeSelectedParamsForTestType(testTypeId, selectedParams, fallbackParamId) {
+  const cat = getTestCategoryById(testTypeId);
+  const rawList =
+    Array.isArray(selectedParams) && selectedParams.length > 0
+      ? selectedParams
+      : fallbackParamId
+      ? [fallbackParamId]
+      : [cat.metrics[0].id];
+
+  const validSet = new Set(cat.metrics.map((m) => m.id));
+  const unique = [];
+  rawList.forEach((raw) => {
+    const norm = normalizeMetricForTestType(cat.id, raw);
+    if (validSet.has(norm) && !unique.includes(norm) && unique.length < 3) {
+      unique.push(norm);
+    }
+  });
+
+  if (unique.length === 0) {
+    unique.push(cat.metrics[0].id);
+  }
+  return unique;
+}
 
 export function getTestCategoryById(testTypeId) {
   return REPORT_TEST_CATEGORIES.find((c) => c.id === testTypeId) || REPORT_TEST_CATEGORIES[0];
@@ -296,43 +344,38 @@ export const DEFAULT_REPORT_CARDS = [
     title: 'CMJ Bilaterale',
     icon: Zap,
     citationKey: 'cmjRsiMod',
-    selectedParam: 'cmj_rsi_mod',
+    selectedParam: 'cmj_jump_height',
+    selectedParams: ['cmj_jump_height', 'cmj_rsi_mod', 'cmj_peak_power_bm'],
     limbMode: 'BOTH'
   },
   {
     id: 'card-5',
-    testType: 'CMJ_BILATERALE',
-    title: 'CMJ Bilaterale',
-    icon: Zap,
-    citationKey: 'cmjRsiMod',
-    selectedParam: 'cmj_peak_power_bm',
-    limbMode: 'BOTH'
-  },
-  {
-    id: 'card-6',
     testType: 'ISO_QUAD',
     title: 'ISO Push Quadricipite',
     icon: Activity,
     citationKey: 'lsiQuad',
     selectedParam: 'quad_max_force_lr',
+    selectedParams: ['quad_max_force_lr', 'quad_lsi_pct'],
     limbMode: 'BOTH'
   },
   {
-    id: 'card-7',
+    id: 'card-6',
     testType: 'ISO_CURL',
     title: 'ISO Push Leg Curl (Hamstring)',
     icon: Activity,
     citationKey: 'lsiFlex',
     selectedParam: 'flex_max_force_lr',
+    selectedParams: ['flex_max_force_lr', 'hq_ratio_pct'],
     limbMode: 'BOTH'
   },
   {
-    id: 'card-8',
+    id: 'card-7',
     testType: 'IMTP_HOP',
     title: 'IMTP & Hop Test',
     icon: Zap,
     citationKey: 'imtpForce',
     selectedParam: 'imtp_peak_force',
+    selectedParams: ['imtp_peak_force', 'imtp_force_rel'],
     limbMode: 'BOTH'
   }
 ];
@@ -549,6 +592,11 @@ export function extractParamFromSingleTest(
       const pp = parseNum(test.peakPower ?? test.peak_power_w ?? test.potenza_picco);
       if (pp === null) return null;
       return { isDual: false, single: parseFloat((pp / bm).toFixed(1)), unit: 'W/kg', decimals: 1, yMin: 20, yMax: 80 };
+    }
+    case 'cmj_contraction_time': {
+      const ct = parseNum(test.contractionTime ?? test.contraction_time_ms ?? test.tempo_contrazione);
+      if (ct === null) return null;
+      return { isDual: false, single: ct, unit: 'ms', decimals: 0, yMin: 300, yMax: 1100 };
     }
     case 'cmj_rfd_braking': {
       const rfd = parseNum(test.eccBrakingRfd ?? test.ecc_braking_rfd ?? test.eccentric_braking_rfd);
@@ -856,31 +904,114 @@ function formatShortDateDDMM(entry, idx) {
   return `T${idx + 1}`;
 }
 
+function resolveMultiMetricCardData(
+  paramIds = [],
+  selectedTest,
+  allSortedTests,
+  bodyMassKg = 75,
+  limbMode = 'BOTH',
+  expectedTestType = null
+) {
+  const sortedTests = sortTestsByDate(Array.isArray(allSortedTests) ? allSortedTests : []);
+  const ids =
+    Array.isArray(paramIds) && paramIds.length > 0
+      ? paramIds.slice(0, 3)
+      : ['quad_max_force_lr'];
+
+  const perMetric = ids.map((pid, slotIdx) => {
+    const meta = getMetricMeta(expectedTestType, pid);
+    const resolved = resolveCardMetricData(
+      pid,
+      selectedTest,
+      sortedTests,
+      bodyMassKg,
+      meta?.supportsLimb ? limbMode : 'BOTH',
+      expectedTestType
+    );
+    return {
+      paramId: pid,
+      label: meta?.label || pid,
+      supportsLimb: Boolean(meta?.supportsLimb),
+      palette: MULTI_METRIC_PALETTE[slotIdx] || MULTI_METRIC_PALETTE[0],
+      slotIdx,
+      ...resolved
+    };
+  });
+
+  // Costruisce una timeline cronologica unificata contenente tutte le valutazioni valide tra le metriche attive
+  const timelineMap = new Map();
+  perMetric.forEach((m) => {
+    m.series.forEach((entry) => {
+      const tKey = String(entry.testId || `${entry.date}-${entry.testIdx}`);
+      if (!timelineMap.has(tKey)) {
+        timelineMap.set(tKey, {
+          testId: entry.testId,
+          testIdx: entry.testIdx,
+          data_valutazione: entry.data_valutazione,
+          date: entry.date,
+          label: entry.label
+        });
+      }
+    });
+  });
+
+  const timeline = Array.from(timelineMap.values()).sort((a, b) => a.testIdx - b.testIdx);
+  const anyHasData = perMetric.some((m) => m.hasData && m.series.length > 0);
+  const anyIsHistoricalFallback =
+    anyHasData && perMetric.some((m) => m.hasData && m.isHistoricalFallback);
+  const latestSourceDate =
+    perMetric.find((m) => m.hasData && m.sourceDate)?.sourceDate || null;
+
+  return {
+    metrics: perMetric,
+    timeline,
+    hasData: anyHasData,
+    isHistoricalFallback: anyIsHistoricalFallback,
+    sourceDate: latestSourceDate,
+    limbMode
+  };
+}
+
 // ============================================================================
-// 4. MICRO-GRAFICO SVG CON SUPPORTO LIMB MODE (BOTH / SOLO SX / SOLO DX)
+// 4. MICRO-GRAFICO SVG MULTI-METRICA CON SCALE Y INDIPENDENTI (15%-85% ALTEZZA)
 // ============================================================================
-function CardTrendChartSvg({ metricData }) {
-  const width = 270;
-  const height = 108;
-  const margin = { top: 18, right: 22, left: 26, bottom: 22 };
+function CardTrendChartSvg({ multiMetricData, metricData }) {
+  // Supporta sia la nuova prop `multiMetricData` che eventuale singolo `metricData`
+  const resolvedMulti = useMemo(() => {
+    if (multiMetricData) return multiMetricData;
+    if (!metricData) return { metrics: [], timeline: [], hasData: false, limbMode: 'BOTH' };
+    const tl = (metricData.series || []).map((s, idx) => ({
+      testId: s.testId || `t-${idx}`,
+      testIdx: s.testIdx ?? idx,
+      data_valutazione: s.data_valutazione,
+      date: s.date,
+      label: s.label
+    }));
+    return {
+      metrics: [
+        {
+          paramId: 'single',
+          label: metricData.label || 'Metrica',
+          palette: MULTI_METRIC_PALETTE[0],
+          slotIdx: 0,
+          ...metricData
+        }
+      ],
+      timeline: tl,
+      hasData: metricData.hasData,
+      limbMode: metricData.limbMode || 'BOTH'
+    };
+  }, [multiMetricData, metricData]);
 
-  const {
-    hasData,
-    isDual,
-    limbMode = 'BOTH',
-    series = [],
-    yMin = 0,
-    yMax = 100,
-    unit = '',
-    decimals = 1
-  } = metricData || {};
+  const { metrics = [], timeline = [], hasData, limbMode = 'BOTH' } = resolvedMulti;
 
-  const showLeft = isDual && (limbMode === 'BOTH' || limbMode === 'SX');
-  const showRight = isDual && (limbMode === 'BOTH' || limbMode === 'DX');
+  const width = 280;
+  const height = 118;
+  const margin = { top: 20, right: 24, left: 22, bottom: 22 };
 
-  if (!hasData || series.length === 0) {
+  if (!hasData || timeline.length === 0) {
     return (
-      <div className="relative w-full h-[108px] bg-slate-50 print:bg-white border border-slate-200 rounded-lg p-1.5 flex flex-col items-center justify-center text-center font-sans">
+      <div className="relative w-full h-[118px] bg-slate-50 print:bg-white border border-slate-200 rounded-lg p-1.5 flex flex-col items-center justify-center text-center font-sans">
         <span className="text-[8.5px] font-bold text-slate-400 leading-tight">
           Nessun dato registrato
         </span>
@@ -889,132 +1020,223 @@ function CardTrendChartSvg({ metricData }) {
     );
   }
 
-  // Calcola scala Y dinamica solo sui valori effettivamente tracciati (SX, DX o entrambi)
-  const allVals = [];
-  series.forEach((s) => {
-    if (s.isDual) {
-      if (showLeft && s.left !== null && s.left !== undefined) allVals.push(s.left);
-      if (showRight && s.right !== null && s.right !== undefined) allVals.push(s.right);
-    } else if (s.single !== null && s.single !== undefined) {
-      allVals.push(s.single);
-    }
-  });
-
-  const dataMin = allVals.length > 0 ? Math.min(...allVals) : yMin;
-  const dataMax = allVals.length > 0 ? Math.max(...allVals) : yMax;
-  const span = dataMax - dataMin;
-
-  let minScale;
-  let maxScale;
-  if (span > 0) {
-    minScale = Math.max(0, dataMin - span * 0.35);
-    maxScale = dataMax + span * 0.35;
-  } else {
-    const base = dataMax > 0 ? dataMax : yMax || 100;
-    minScale = Math.max(0, base * 0.72);
-    maxScale = base * 1.28;
-  }
-
-  const range = maxScale - minScale > 0 ? maxScale - minScale : 1;
   const plotW = width - margin.left - margin.right;
   const plotH = height - margin.top - margin.bottom;
-
-  const yTicks = [minScale, minScale + range * 0.5, maxScale].map((v) =>
-    decimals === 0 ? Math.round(v) : Number(v.toFixed(decimals === 2 ? 1 : decimals))
-  );
 
   const getX = (i, total) =>
     total > 1 ? margin.left + (i / (total - 1)) * plotW : margin.left + plotW / 2;
 
-  const getY = (val) => {
-    const clamped = Math.min(maxScale, Math.max(minScale, val ?? minScale));
-    return height - margin.bottom - ((clamped - minScale) / range) * plotH;
-  };
+  // Mappa indice timeline per Lookup rapido O(1)
+  const timelineIndexByKey = new Map();
+  timeline.forEach((t, i) => {
+    timelineIndexByKey.set(String(t.testId || `${t.date}-${t.testIdx}`), i);
+  });
 
-  const leftPoints =
-    !isDual || showLeft
-      ? series
-          .map((s, i) => {
-            const v = s.isDual ? s.left : s.single;
-            if (v === null || v === undefined) return null;
-            return { x: getX(i, series.length), y: getY(v), val: v, idx: i };
+  // Costruisce le linee da tracciare (ogni metrica normalizzata INDIPENDENTEMENTE tra il 15% e l'85%)
+  const lines = [];
+  const laneBounds = [
+    [0.15, 0.85],
+    [0.22, 0.78],
+    [0.29, 0.71]
+  ];
+
+  metrics.forEach((m, metricSlotIdx) => {
+    if (!m.hasData || !m.series || m.series.length === 0) return;
+
+    const activeLimb = m.isDual ? (limbMode === 'SX' || limbMode === 'DX' ? limbMode : 'BOTH') : 'BOTH';
+    const showLeft = m.isDual && (activeLimb === 'BOTH' || activeLimb === 'SX');
+    const showRight = m.isDual && (activeLimb === 'BOTH' || activeLimb === 'DX');
+
+    // Calcola dominio [min, max] proprio ESCLUSIVAMENTE per questa metrica
+    const rawVals = [];
+    m.series.forEach((s) => {
+      if (m.isDual) {
+        if (showLeft && s.left !== null && s.left !== undefined) rawVals.push(s.left);
+        if (showRight && s.right !== null && s.right !== undefined) rawVals.push(s.right);
+      } else if (s.single !== null && s.single !== undefined) {
+        rawVals.push(s.single);
+      }
+    });
+
+    if (rawVals.length === 0) return;
+    const sMin = Math.min(...rawVals);
+    const sMax = Math.max(...rawVals);
+    const valSpan = sMax - sMin;
+    const [topFrac, botFrac] =
+      metrics.length > 1
+        ? laneBounds[metricSlotIdx % laneBounds.length]
+        : [0.15, 0.85];
+
+    // Normalizza indipendentemente ciascuna serie tra 15% e 85% (con leggera separazione tra metriche)
+    const normalizeY = (val, fallbackLaneIdx = 0) => {
+      if (valSpan > 0) {
+        const ratio = (val - sMin) / valSpan; // 0..1
+        return margin.top + plotH * (botFrac - ratio * (botFrac - topFrac));
+      }
+      const basePos =
+        metrics.length === 1 && !m.isDual ? 0.5 : 0.32 + (fallbackLaneIdx % 3) * 0.17;
+      return margin.top + plotH * basePos;
+    };
+
+    if (m.isDual) {
+      if (showLeft) {
+        const pts = m.series
+          .map((s) => {
+            if (s.left === null || s.left === undefined) return null;
+            const tKey = String(s.testId || `${s.date}-${s.testIdx}`);
+            const tIdx = timelineIndexByKey.get(tKey);
+            if (tIdx === undefined) return null;
+            return {
+              x: getX(tIdx, timeline.length),
+              y: normalizeY(s.left, lines.length),
+              val: s.left
+            };
           })
-          .filter(Boolean)
-      : [];
+          .filter(Boolean);
 
-  const rightPoints =
-    isDual && showRight
-      ? series
-          .map((s, i) => {
+        if (pts.length > 0) {
+          lines.push({
+            key: `${m.paramId}-sx`,
+            legendLabel: metrics.length === 1 ? 'SX' : `${m.label.split('(')[0].trim()} SX`,
+            stroke: '#2563eb',
+            labelFill: '#1e3a8a',
+            dotClass: 'bg-blue-600',
+            decimals: m.decimals ?? 1,
+            unit: m.unit || '',
+            dy: -7,
+            points: pts
+          });
+        }
+      }
+
+      if (showRight) {
+        const pts = m.series
+          .map((s) => {
             if (s.right === null || s.right === undefined) return null;
-            return { x: getX(i, series.length), y: getY(s.right), val: s.right, idx: i };
+            const tKey = String(s.testId || `${s.date}-${s.testIdx}`);
+            const tIdx = timelineIndexByKey.get(tKey);
+            if (tIdx === undefined) return null;
+            return {
+              x: getX(tIdx, timeline.length),
+              y: normalizeY(s.right, lines.length),
+              val: s.right
+            };
           })
-          .filter(Boolean)
-      : [];
+          .filter(Boolean);
 
-  const leftPoly = leftPoints.map((p) => `${p.x},${p.y}`).join(' ');
-  const rightPoly = rightPoints.map((p) => `${p.x},${p.y}`).join(' ');
+        if (pts.length > 0) {
+          lines.push({
+            key: `${m.paramId}-dx`,
+            legendLabel: metrics.length === 1 ? 'DX' : `${m.label.split('(')[0].trim()} DX`,
+            stroke: '#dc2626',
+            labelFill: '#7f1d1d',
+            dotClass: 'bg-red-600',
+            decimals: m.decimals ?? 1,
+            unit: m.unit || '',
+            dy: showLeft ? 12 : -7,
+            points: pts
+          });
+        }
+      }
+    } else {
+      const lineSlot = lines.length;
+      const pts = m.series
+        .map((s) => {
+          if (s.single === null || s.single === undefined) return null;
+          const tKey = String(s.testId || `${s.date}-${s.testIdx}`);
+          const tIdx = timelineIndexByKey.get(tKey);
+          if (tIdx === undefined) return null;
+          return {
+            x: getX(tIdx, timeline.length),
+            y: normalizeY(s.single, lineSlot),
+            val: s.single
+          };
+        })
+        .filter(Boolean);
+
+      if (pts.length > 0) {
+        lines.push({
+          key: m.paramId,
+          legendLabel: m.label,
+          stroke: m.palette.stroke,
+          labelFill: m.palette.labelFill,
+          dotClass: m.palette.dotClass,
+          decimals: m.decimals ?? 1,
+          unit: m.unit || '',
+          dy: lineSlot % 2 === 0 ? -7 : 12,
+          points: pts
+        });
+      }
+    }
+  });
+
+  // Evita sovrapposizioni tra etichette numeriche alla stessa ascissa temporale
+  const placedLabels = [];
+  lines.forEach((line) => {
+    line.points = line.points.map((pt) => {
+      const candidateDys = [line.dy, line.dy === -7 ? 12 : -7, -15, 19];
+      let chosenDy = candidateDys[0];
+      for (const dyOpt of candidateDys) {
+        const labelY = pt.y + dyOpt;
+        const collides = placedLabels.some(
+          (prev) => Math.abs(prev.x - pt.x) < 24 && Math.abs(prev.y - labelY) < 9.5
+        );
+        if (!collides) {
+          chosenDy = dyOpt;
+          break;
+        }
+      }
+      placedLabels.push({ x: pt.x, y: pt.y + chosenDy });
+      return { ...pt, ptDy: chosenDy };
+    });
+  });
+
+  const gridRatios = [0.15, 0.5, 0.85];
 
   return (
-    <div className="relative w-full bg-[#f8fafc] print:bg-white border border-slate-200 rounded-lg px-1 pt-1 pb-0.5 font-sans">
-      <div className="flex items-center justify-between px-1 mb-0.5 leading-none">
-        <span className="text-[7px] font-bold text-slate-500 uppercase tracking-wider">
-          Trend ({series.length} val.)
+    <div className="relative w-full bg-[#f8fafc] print:bg-white border border-slate-200 rounded-lg px-1.5 pt-1 pb-0.5 font-sans">
+      {/* Legenda Compatta Color-Coded in cima all'area grafico */}
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 px-0.5 mb-0.5 leading-none">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+          {lines.map((line) => (
+            <span
+              key={`leg-${line.key}`}
+              className="inline-flex items-center gap-1 text-[6.8px] font-extrabold"
+              style={{ color: line.labelFill }}
+            >
+              <span
+                className="w-1.5 h-1.5 rounded-full inline-block shrink-0"
+                style={{ backgroundColor: line.stroke }}
+              />
+              <span>{line.legendLabel}</span>
+            </span>
+          ))}
+        </div>
+        <span className="text-[6.5px] font-mono font-bold text-slate-500 shrink-0">
+          {timeline.length} {timeline.length === 1 ? 'val.' : 'val.'}
         </span>
-        {isDual ? (
-          <div className="flex items-center gap-2 text-[7px] font-extrabold font-mono">
-            {showLeft && (
-              <span className="flex items-center gap-0.5 text-blue-800">
-                <span className="w-1.5 h-1.5 rounded-full bg-blue-600 inline-block" />
-                SX
-              </span>
-            )}
-            {showRight && (
-              <span className="flex items-center gap-0.5 text-red-800">
-                <span className="w-1.5 h-1.5 rounded-full bg-red-600 inline-block" />
-                DX
-              </span>
-            )}
-            {unit && <span className="text-slate-500">({unit})</span>}
-          </div>
-        ) : (
-          <span className="text-[7px] font-extrabold font-mono text-slate-700">
-            {unit ? `Unità: ${unit}` : ''}
-          </span>
-        )}
       </div>
 
       <svg
         width="100%"
-        height="96"
+        height="104"
         viewBox={`0 0 ${width} ${height}`}
         className="overflow-visible block"
       >
-        {/* Griglia Asse Y */}
-        {yTicks.map((tick, idx) => {
-          const yPos = getY(tick);
+        {/* Griglia Orizzontale Normalizzata (15% - 50% - 85%) */}
+        {gridRatios.map((r, idx) => {
+          const yPos = margin.top + plotH * r;
           return (
-            <g key={idx}>
-              <line
-                x1={margin.left}
-                y1={yPos}
-                x2={width - margin.right}
-                y2={yPos}
-                stroke="#e2e8f0"
-                strokeWidth="0.7"
-                strokeDasharray="2 2"
-              />
-              <text
-                x={margin.left - 4}
-                y={yPos + 2.5}
-                textAnchor="end"
-                fontSize="6.5"
-                fill="#64748b"
-                fontWeight="700"
-              >
-                {tick}
-              </text>
-            </g>
+            <line
+              key={idx}
+              x1={margin.left}
+              y1={yPos}
+              x2={width - margin.right}
+              y2={yPos}
+              stroke="#e2e8f0"
+              strokeWidth="0.7"
+              strokeDasharray="2 2"
+            />
           );
         })}
 
@@ -1027,8 +1249,8 @@ function CardTrendChartSvg({ metricData }) {
           stroke="#cbd5e1"
           strokeWidth="0.8"
         />
-        {series.map((entry, i) => {
-          const xPos = getX(i, series.length);
+        {timeline.map((entry, i) => {
+          const xPos = getX(i, timeline.length);
           const shortDate = formatShortDateDDMM(entry, i);
           return (
             <g key={`x-tick-${entry.testId || i}`}>
@@ -1055,112 +1277,46 @@ function CardTrendChartSvg({ metricData }) {
           );
         })}
 
-        {/* Linee + Dots (r=3.5) + Etichette Numeriche Permanenti */}
-        {isDual ? (
-          <>
-            {showLeft && leftPoints.length > 1 && (
-              <polyline
-                fill="none"
-                stroke="#2563eb"
-                strokeWidth="1.9"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                points={leftPoly}
-              />
-            )}
-            {showRight && rightPoints.length > 1 && (
-              <polyline
-                fill="none"
-                stroke="#dc2626"
-                strokeWidth="1.9"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                points={rightPoly}
-              />
-            )}
-            {showLeft &&
-              leftPoints.map((p, i) => (
-                <g key={`l-${i}`}>
-                  <circle
-                    cx={p.x}
-                    cy={p.y}
-                    r={3.5}
-                    fill="#2563eb"
-                    stroke="#ffffff"
-                    strokeWidth="1"
-                  />
-                  <text
-                    x={p.x}
-                    y={p.y}
-                    dy={-6}
-                    textAnchor="middle"
-                    fill="#1e3a8a"
-                    className="text-[9px] font-bold select-none"
-                  >
-                    {formatNum(p.val, decimals)}
-                  </text>
-                </g>
-              ))}
-            {showRight &&
-              rightPoints.map((p, i) => (
-                <g key={`r-${i}`}>
-                  <circle
-                    cx={p.x}
-                    cy={p.y}
-                    r={3.5}
-                    fill="#dc2626"
-                    stroke="#ffffff"
-                    strokeWidth="1"
-                  />
-                  <text
-                    x={p.x}
-                    y={p.y}
-                    dy={showLeft ? 12 : -6}
-                    textAnchor="middle"
-                    fill="#7f1d1d"
-                    className="text-[9px] font-bold select-none"
-                  >
-                    {formatNum(p.val, decimals)}
-                  </text>
-                </g>
-              ))}
-          </>
-        ) : (
-          <>
-            {leftPoints.length > 1 && (
-              <polyline
-                fill="none"
-                stroke="#0f172a"
-                strokeWidth="1.9"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                points={leftPoly}
-              />
-            )}
-            {leftPoints.map((p, i) => (
-              <g key={`s-${i}`}>
-                <circle
-                  cx={p.x}
-                  cy={p.y}
-                  r={3.5}
-                  fill="#0f172a"
-                  stroke="#ffffff"
-                  strokeWidth="1"
+        {/* Curve Indipendenti + Dots (r=3.5) + Valori Reali Statici */}
+        {lines.map((line) => {
+          const polyPoints = line.points.map((p) => `${p.x},${p.y}`).join(' ');
+          return (
+            <g key={`series-${line.key}`}>
+              {line.points.length > 1 && (
+                <polyline
+                  fill="none"
+                  stroke={line.stroke}
+                  strokeWidth="1.9"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  points={polyPoints}
                 />
-                <text
-                  x={p.x}
-                  y={p.y}
-                  dy={-6}
-                  textAnchor="middle"
-                  fill="#0f172a"
-                  className="text-[9px] font-bold select-none"
-                >
-                  {formatNum(p.val, decimals)}
-                </text>
-              </g>
-            ))}
-          </>
-        )}
+              )}
+              {line.points.map((p, idx) => (
+                <g key={`${line.key}-pt-${idx}`}>
+                  <circle
+                    cx={p.x}
+                    cy={p.y}
+                    r={3.5}
+                    fill={line.stroke}
+                    stroke="#ffffff"
+                    strokeWidth="1"
+                  />
+                  <text
+                    x={p.x}
+                    y={p.y}
+                    dy={p.ptDy ?? line.dy}
+                    textAnchor="middle"
+                    fill={line.labelFill}
+                    className="text-[9px] font-bold select-none"
+                  >
+                    {formatNum(p.val, line.decimals)}
+                  </text>
+                </g>
+              ))}
+            </g>
+          );
+        })}
       </svg>
     </div>
   );
@@ -1188,7 +1344,7 @@ function ValdMetricCard({
   citationsMap,
   onUpdateCitation,
   onChangeTestType,
-  onChangeParam,
+  onToggleParam,
   onChangeLimbMode,
   onChangeTitle,
   onMoveBlock,
@@ -1203,10 +1359,23 @@ function ValdMetricCard({
   const activeTestType =
     card.testType || inferTestTypeFromParam(card.selectedParam, card.title);
   const activeCategory = getTestCategoryById(activeTestType);
-  const activeParamId = normalizeMetricForTestType(activeTestType, card.selectedParam);
-  const activeMetricMeta = getMetricMeta(activeTestType, activeParamId);
-  const supportsLimb = Boolean(activeMetricMeta?.supportsLimb);
-  const activeLimbMode = supportsLimb
+
+  const activeParams = useMemo(
+    () =>
+      normalizeSelectedParamsForTestType(
+        activeTestType,
+        card.selectedParams,
+        card.selectedParam
+      ),
+    [activeTestType, card.selectedParams, card.selectedParam]
+  );
+
+  const anySupportsLimb = useMemo(
+    () => activeParams.some((pid) => getMetricMeta(activeTestType, pid)?.supportsLimb),
+    [activeTestType, activeParams]
+  );
+
+  const activeLimbMode = anySupportsLimb
     ? card.limbMode === 'SX' || card.limbMode === 'DX'
       ? card.limbMode
       : 'BOTH'
@@ -1228,33 +1397,20 @@ function ValdMetricCard({
     });
   }, [testAvailabilityMap]);
 
-  const metricData = useMemo(
+  const multiMetricData = useMemo(
     () =>
-      resolveCardMetricData(
-        activeParamId,
+      resolveMultiMetricCardData(
+        activeParams,
         selectedTest,
         tests,
         bodyMassKg,
         activeLimbMode,
         activeTestType
       ),
-    [activeParamId, selectedTest, tests, bodyMassKg, activeLimbMode, activeTestType]
+    [activeParams, selectedTest, tests, bodyMassKg, activeLimbMode, activeTestType]
   );
 
-  const {
-    isDual,
-    leftFormatted,
-    rightFormatted,
-    unit,
-    leftChange,
-    rightChange,
-    asymmetry,
-    sourceDate,
-    isHistoricalFallback
-  } = metricData;
-
-  const showLeftSummary = !isDual || activeLimbMode === 'BOTH' || activeLimbMode === 'SX';
-  const showRightSummary = isDual && (activeLimbMode === 'BOTH' || activeLimbMode === 'DX');
+  const { metrics = [], sourceDate, isHistoricalFallback } = multiMetricData;
 
   const spanClass =
     card.colSpan === 2
@@ -1272,7 +1428,7 @@ function ValdMetricCard({
       style={{ breakInside: 'avoid', pageBreakInside: 'avoid' }}
       className={`print-report-card report-card-vald ${spanClass} bg-white print:bg-white print:text-black print:shadow-none border border-slate-200 print:border-slate-300 rounded-xl p-3 print:p-2.5 shadow-2xs space-y-1.5 flex flex-col justify-between break-inside-avoid text-slate-900 font-sans transition-all`}
     >
-      {/* HEADER CARD: STEP 1 TEST SELECTOR + STEP 2 METRICA + STEP 3 ARTO */}
+      {/* HEADER CARD: STEP 1 TEST SELECTOR + MULTI-METRIC TOGGLE PILLS (1-3) + LIMB TOGGLE */}
       <div className="flex items-start justify-between border-b border-slate-200 pb-1.5 gap-1.5">
         <div className="flex items-start gap-1.5 min-w-0 flex-1">
           <div
@@ -1285,8 +1441,8 @@ function ValdMetricCard({
             <IconComp className="w-4 h-4 print:w-3.5 print:h-3.5" />
           </div>
           <div className="min-w-0 flex-1 space-y-1">
-            {/* STEP 1: SELECTOR TEST CLINICO (DIVENTA TITOLO BOLD DELLA SCHEDA) */}
-            <div className="flex items-center gap-1 flex-wrap">
+            {/* STEP 1: SELECTOR TEST CLINICO + LIMB MODE */}
+            <div className="flex items-center gap-1.5 flex-wrap">
               <select
                 value={activeTestType}
                 onChange={(e) => onChangeTestType && onChangeTestType(card.id, e.target.value)}
@@ -1302,38 +1458,15 @@ function ValdMetricCard({
                   );
                 })}
               </select>
+
               <h4 className="hidden print-only-inline text-[11px] font-black text-slate-900 print:text-black leading-tight">
                 {displayTitle}
               </h4>
-              {isHistoricalFallback && sourceDate && (
-                <span
-                  className="text-[6.5px] font-mono font-bold px-1 py-0.2 bg-amber-50 print:bg-white text-amber-800 print:text-black border border-amber-300 rounded"
-                  title="Ultimo dato registrato cronologicamente"
-                >
-                  Dato del {sourceDate}
-                </span>
-              )}
-            </div>
 
-            {/* STEP 2 & STEP 3: DROPDOWN METRICA SPECIFICA DEL TEST + TOGGLE ARTO */}
-            <div className="flex items-center gap-1 flex-wrap">
-              <select
-                value={activeParamId}
-                onChange={(e) => onChangeParam && onChangeParam(card.id, e.target.value)}
-                title="Step 2: Seleziona la Metrica del Test"
-                className="bg-slate-100 hover:bg-slate-200 text-slate-800 text-[8px] font-bold border border-slate-300 rounded px-1 py-0.2 focus:outline-none focus:border-cyan-500 cursor-pointer no-print"
-              >
-                {activeCategory.metrics.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.label}
-                  </option>
-                ))}
-              </select>
-
-              {supportsLimb && (
+              {anySupportsLimb && (
                 <div
                   className="inline-flex items-center rounded border border-slate-300 bg-slate-100 p-0.2 no-print"
-                  title="Step 3: Scegli quale arto visualizzare"
+                  title="Scegli quale arto visualizzare"
                 >
                   {[
                     { id: 'BOTH', label: 'Entrambe (SX + DX)', shortLabel: 'SX+DX' },
@@ -1364,12 +1497,69 @@ function ValdMetricCard({
                 </div>
               )}
 
-              <span className="hidden print-only-inline text-[8px] font-bold text-slate-700 print:text-black bg-slate-50 print:bg-white px-1 py-0.2 rounded border border-slate-300 leading-tight">
-                {activeMetricMeta?.label || activeParamId}
-                {supportsLimb && activeLimbMode !== 'BOTH'
-                  ? ` • ${activeLimbMode === 'SX' ? 'Solo SX' : 'Solo DX'}`
-                  : ''}
-              </span>
+              {isHistoricalFallback && sourceDate && (
+                <span
+                  className="text-[6.5px] font-mono font-bold px-1 py-0.2 bg-amber-50 print:bg-white text-amber-800 print:text-black border border-amber-300 rounded"
+                  title="Ultimo dato registrato cronologicamente"
+                >
+                  Dato del {sourceDate}
+                </span>
+              )}
+            </div>
+
+            {/* STEP 2: MULTI-METRIC TOGGLE PILLS (1-3 METRICHE SIMULTANEE) — NASCOSTI IN STAMPA */}
+            <div className="flex flex-wrap items-center gap-1 no-print print:hidden">
+              {activeCategory.metrics.map((m) => {
+                const slotIdx = activeParams.indexOf(m.id);
+                const isSelected = slotIdx !== -1;
+                const palette = isSelected
+                  ? MULTI_METRIC_PALETTE[slotIdx] || MULTI_METRIC_PALETTE[0]
+                  : null;
+                const isLockedLast = isSelected && activeParams.length <= 1;
+                const isLockedMax = !isSelected && activeParams.length >= 3;
+
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    disabled={isLockedLast || isLockedMax}
+                    onClick={() => onToggleParam && onToggleParam(card.id, m.id)}
+                    title={
+                      isLockedLast
+                        ? 'Almeno 1 metrica deve restare attiva'
+                        : isLockedMax
+                        ? 'Massimo 3 metriche contemporanee: deseleziona una metrica per attivarne un’altra'
+                        : isSelected
+                        ? `Rimuovi ${m.label}`
+                        : `Aggiungi ${m.label} al grafico (max 3)`
+                    }
+                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[7.5px] font-extrabold border transition-all ${
+                      isSelected
+                        ? `${palette.pillActiveClass} ${
+                            isLockedLast ? 'cursor-default' : 'cursor-pointer'
+                          }`
+                        : isLockedMax
+                        ? 'bg-slate-50 text-slate-400 border-slate-200 opacity-50 cursor-not-allowed'
+                        : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-300 cursor-pointer'
+                    }`}
+                  >
+                    {isSelected && (
+                      <span className={`w-1.5 h-1.5 rounded-full ${palette.dotClass} shrink-0`} />
+                    )}
+                    <span>{m.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* VERSIONE PULITA SOLO STAMPA A4 DELLE METRICHE ATTIVE */}
+            <div className="hidden print-only-inline text-[7.5px] font-bold text-slate-700 print:text-black leading-tight">
+              {activeParams
+                .map((pid) => getMetricMeta(activeTestType, pid)?.label || pid)
+                .join(' • ')}
+              {anySupportsLimb && activeLimbMode !== 'BOTH'
+                ? ` (${activeLimbMode === 'SX' ? 'Solo SX' : 'Solo DX'})`
+                : ''}
             </div>
           </div>
         </div>
@@ -1424,106 +1614,136 @@ function ValdMetricCard({
         </div>
       </div>
 
-      {/* BODY CARD: RIEPILOGO ULTIMA SESSIONE A SINISTRA + TREND GRAFICO A DESTRA */}
+      {/* BODY CARD: COLOR-CODED LEFT SUMMARY STACK (1-3 METRICHE) vs GRAFICO MULTI-METRICA */}
       <div className="grid grid-cols-12 gap-2 items-center">
-        <div className="col-span-5 space-y-0.5">
-          {isDual ? (
-            <div className="space-y-0.5">
-              {showLeftSummary && (
-                <div>
-                  <span className="text-blue-700 text-[7.5px] font-extrabold block uppercase tracking-wider leading-none">
-                    Left (SX)
-                  </span>
-                  <div className="flex items-baseline gap-1 flex-wrap leading-tight">
-                    <strong
-                      className={`${
-                        activeLimbMode === 'SX' ? 'text-sm' : 'text-xs'
-                      } font-black text-slate-900 print:text-black`}
-                    >
-                      {leftFormatted}{' '}
-                      {leftFormatted !== 'N/D' && (
-                        <span className="text-[8.5px] font-bold text-slate-600">{unit}</span>
-                      )}
-                    </strong>
-                    {leftChange && (
-                      <span
-                        className={`text-[7px] font-extrabold px-1 rounded border leading-tight ${
-                          leftChange.startsWith('↓')
-                            ? 'text-amber-700 bg-amber-50 print:bg-white border-amber-200'
-                            : 'text-emerald-700 bg-emerald-50 print:bg-white border-emerald-200'
-                        }`}
-                      >
-                        {leftChange}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              )}
+        <div className="col-span-5 space-y-1">
+          {metrics.map((m) => {
+            const isDual = Boolean(m.isDual);
+            const showLeft = !isDual || activeLimbMode === 'BOTH' || activeLimbMode === 'SX';
+            const showRight = isDual && (activeLimbMode === 'BOTH' || activeLimbMode === 'DX');
+            const isCompact = metrics.length > 1;
 
-              {showRightSummary && (
-                <div>
-                  <span className="text-red-700 text-[7.5px] font-extrabold block uppercase tracking-wider leading-none">
-                    Right (DX)
+            return (
+              <div
+                key={`sum-${m.paramId}`}
+                className={`rounded-md border border-slate-200 border-l-[3px] px-1.5 py-1 ${m.palette.boxClass}`}
+              >
+                <div className="flex items-center gap-1 leading-none mb-0.5">
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${m.palette.dotClass}`}
+                    style={{ backgroundColor: m.palette.stroke }}
+                  />
+                  <span
+                    className="text-[7px] font-extrabold uppercase tracking-wide truncate"
+                    style={{ color: m.palette.labelFill }}
+                  >
+                    {m.label}
                   </span>
-                  <div className="flex items-baseline gap-1 flex-wrap leading-tight">
-                    <strong
+                </div>
+
+                {isDual ? (
+                  <div className="space-y-0.5">
+                    {showLeft && (
+                      <div className="flex items-baseline justify-between gap-1 leading-tight flex-wrap">
+                        <span className="text-[7px] font-extrabold text-blue-700 uppercase">
+                          SX
+                        </span>
+                        <strong
+                          className={`${
+                            isCompact ? 'text-[10px]' : 'text-xs'
+                          } font-black text-slate-900 print:text-black`}
+                        >
+                          {m.leftFormatted}{' '}
+                          {m.leftFormatted !== 'N/D' && (
+                            <span className="text-[7.5px] font-bold text-slate-600">
+                              {m.unit}
+                            </span>
+                          )}
+                        </strong>
+                        {m.leftChange && (
+                          <span
+                            className={`text-[6.5px] font-extrabold px-1 rounded border leading-tight ${
+                              m.leftChange.startsWith('↓')
+                                ? 'text-amber-700 bg-amber-50 print:bg-white border-amber-200'
+                                : 'text-emerald-700 bg-emerald-50 print:bg-white border-emerald-200'
+                            }`}
+                          >
+                            {m.leftChange}
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {showRight && (
+                      <div className="flex items-baseline justify-between gap-1 leading-tight flex-wrap">
+                        <span className="text-[7px] font-extrabold text-red-700 uppercase">
+                          DX
+                        </span>
+                        <strong
+                          className={`${
+                            isCompact ? 'text-[10px]' : 'text-xs'
+                          } font-black text-slate-900 print:text-black`}
+                        >
+                          {m.rightFormatted}{' '}
+                          {m.rightFormatted !== 'N/D' && (
+                            <span className="text-[7.5px] font-bold text-slate-600">
+                              {m.unit}
+                            </span>
+                          )}
+                        </strong>
+                        {m.rightChange && (
+                          <span
+                            className={`text-[6.5px] font-extrabold px-1 rounded border leading-tight ${
+                              m.rightChange.startsWith('↓')
+                                ? 'text-amber-700 bg-amber-50 print:bg-white border-amber-200'
+                                : 'text-emerald-700 bg-emerald-50 print:bg-white border-emerald-200'
+                            }`}
+                          >
+                            {m.rightChange}
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {m.asymmetry && activeLimbMode === 'BOTH' && (
+                      <div className="text-[6.8px] font-extrabold text-blue-800 leading-tight">
+                        Asym. <span className="font-black">{m.asymmetry}</span>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="flex items-baseline justify-between gap-1 flex-wrap leading-tight">
+                    <div
                       className={`${
-                        activeLimbMode === 'DX' ? 'text-sm' : 'text-xs'
-                      } font-black text-slate-900 print:text-black`}
+                        isCompact ? 'text-xs' : 'text-sm'
+                      } font-black text-slate-900 print:text-black tracking-tight`}
                     >
-                      {rightFormatted}{' '}
-                      {rightFormatted !== 'N/D' && (
-                        <span className="text-[8.5px] font-bold text-slate-600">{unit}</span>
+                      {m.leftFormatted}{' '}
+                      {m.leftFormatted !== 'N/D' && (
+                        <span className="text-[8px] font-bold text-slate-600">{m.unit}</span>
                       )}
-                    </strong>
-                    {rightChange && (
+                    </div>
+                    {m.leftChange && (
                       <span
-                        className={`text-[7px] font-extrabold px-1 rounded border leading-tight ${
-                          rightChange.startsWith('↓')
+                        className={`inline-block text-[6.8px] font-extrabold px-1 rounded border leading-tight ${
+                          m.leftChange.startsWith('↓')
                             ? 'text-amber-700 bg-amber-50 print:bg-white border-amber-200'
                             : 'text-emerald-700 bg-emerald-50 print:bg-white border-emerald-200'
                         }`}
                       >
-                        {rightChange}
+                        {m.leftChange}
                       </span>
                     )}
                   </div>
-                </div>
-              )}
-            </div>
-          ) : (
-            <div>
-              <div className="text-base font-black text-slate-900 print:text-black tracking-tight leading-tight">
-                {leftFormatted}{' '}
-                {leftFormatted !== 'N/D' && (
-                  <span className="text-[10px] font-bold text-slate-600">{unit}</span>
                 )}
               </div>
-              {leftChange && (
-                <span
-                  className={`inline-block text-[7.5px] font-extrabold px-1 py-0.2 rounded border mt-0.5 leading-tight ${
-                    leftChange.startsWith('↓')
-                      ? 'text-amber-700 bg-amber-50 print:bg-white border-amber-200'
-                      : 'text-emerald-700 bg-emerald-50 print:bg-white border-emerald-200'
-                  }`}
-                >
-                  {leftChange}
-                </span>
-              )}
-            </div>
-          )}
-
-          {/* BADGE ASIMMETRIA (VISIBILE IN MODALITA' ENTRAMBE SX+DX) */}
-          {asymmetry && (
-            <div className="text-[7.5px] font-extrabold text-blue-800 leading-tight pt-0.5">
-              Asym. <span className="font-black">{asymmetry}</span>
-            </div>
-          )}
+            );
+          })}
         </div>
 
-        {/* MICRO-CHART SVG SUI DATI REALI */}
+        {/* MICRO-CHART MULTI-METRICA SVG CON SCALE Y INDIPENDENTI */}
         <div className="col-span-7">
-          <CardTrendChartSvg metricData={metricData} />
+          <CardTrendChartSvg multiMetricData={multiMetricData} activeLimbMode={activeLimbMode} />
         </div>
       </div>
 
@@ -1574,24 +1794,32 @@ function ValdMetricCard({
 
 // Costruisce la sequenza predefinita di blocchi completamente ordinabili
 function buildDefaultReportBlocks(initialFinalComment = '') {
-  const metricBlocks = DEFAULT_REPORT_CARDS.map((c) => ({
-    id: c.id,
-    type: 'metric',
-    testType: c.testType,
-    title: c.title,
-    iconKey:
-      c.icon === TrendingDown
-        ? 'TrendingDown'
-        : c.icon === Footprints
-        ? 'Footprints'
-        : c.icon === Zap
-        ? 'Zap'
-        : 'Activity',
-    citationKey: c.citationKey,
-    selectedParam: c.selectedParam,
-    limbMode: c.limbMode || 'BOTH',
-    colSpan: 1
-  }));
+  const metricBlocks = DEFAULT_REPORT_CARDS.map((c) => {
+    const normalizedParams = normalizeSelectedParamsForTestType(
+      c.testType,
+      c.selectedParams,
+      c.selectedParam
+    );
+    return {
+      id: c.id,
+      type: 'metric',
+      testType: c.testType,
+      title: c.title,
+      iconKey:
+        c.icon === TrendingDown
+          ? 'TrendingDown'
+          : c.icon === Footprints
+          ? 'Footprints'
+          : c.icon === Zap
+          ? 'Zap'
+          : 'Activity',
+      citationKey: c.citationKey,
+      selectedParam: normalizedParams[0],
+      selectedParams: normalizedParams,
+      limbMode: c.limbMode || 'BOTH',
+      colSpan: 1
+    };
+  });
 
   return [
     {
@@ -1701,7 +1929,7 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
       if (savedBlocks) {
         const parsed = JSON.parse(savedBlocks);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          // Migra e ricollega le schede metriche alla gerarchia Step 1 -> Step 2 -> Step 3
+          // Migra e ricollega le schede metriche alla gerarchia Multi-Metrica (1-3 metriche per card)
           const hydrated = parsed.map((b) => {
             if (b.type === 'metric') {
               const matchDefault = DEFAULT_REPORT_CARDS.find((d) => d.id === b.id);
@@ -1710,11 +1938,14 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
                 matchDefault?.testType ||
                 inferTestTypeFromParam(b.selectedParam, b.title);
               const cat = getTestCategoryById(inferredType);
-              const normalizedParam = normalizeMetricForTestType(
+              const normalizedParams = normalizeSelectedParamsForTestType(
                 cat.id,
+                b.selectedParams,
                 b.selectedParam || matchDefault?.selectedParam
               );
-              const metricMeta = getMetricMeta(cat.id, normalizedParam);
+              const anyLimb = normalizedParams.some(
+                (pid) => getMetricMeta(cat.id, pid)?.supportsLimb
+              );
               const isGenericOldTitle =
                 !b.title ||
                 b.title === 'Scheda Metrica Personalizzata' ||
@@ -1725,8 +1956,9 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
                 title: isGenericOldTitle ? cat.label : cat.label && !b.customTitle ? cat.label : b.title,
                 iconKey: b.iconKey || cat.iconKey,
                 citationKey: b.citationKey || cat.citationKey,
-                selectedParam: normalizedParam,
-                limbMode: metricMeta?.supportsLimb ? b.limbMode || 'BOTH' : 'BOTH'
+                selectedParam: normalizedParams[0],
+                selectedParams: normalizedParams,
+                limbMode: anyLimb ? b.limbMode || 'BOTH' : 'BOTH'
               };
             }
             return b;
@@ -2007,15 +2239,19 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
     );
   };
 
-  // Step 1: Cambio Test -> aggiorna titolo scheda (in A4 e sidebar), filtra metriche e sincronizza bibliografia
+  // Step 1: Cambio Test -> aggiorna titolo scheda (in A4 e sidebar), attiva fino a 3 metriche registrate e sincronizza bibliografia
   const handleCardTestTypeChange = (cardId, newTestType) => {
     const cat = getTestCategoryById(newTestType);
-    const bestMetric =
-      cat.metrics.find((m) =>
-        supabaseTests.some(
-          (t) => extractParamFromSingleTest(t, m.id, bodyMassKg, cat.id) !== null
-        )
-      ) || cat.metrics[0];
+    const recordedMetrics = cat.metrics.filter((m) =>
+      supabaseTests.some(
+        (t) => extractParamFromSingleTest(t, m.id, bodyMassKg, cat.id) !== null
+      )
+    );
+    const initialMetrics = (
+      recordedMetrics.length > 0 ? recordedMetrics : [cat.metrics[0]]
+    )
+      .slice(0, 3)
+      .map((m) => m.id);
 
     persistBlocks(
       reportBlocks.map((b) =>
@@ -2027,7 +2263,8 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
               customTitle: false,
               iconKey: cat.iconKey,
               citationKey: cat.citationKey,
-              selectedParam: bestMetric.id,
+              selectedParam: initialMetrics[0],
+              selectedParams: initialMetrics,
               limbMode: 'BOTH'
             }
           : b
@@ -2035,17 +2272,33 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
     );
   };
 
-  // Step 2: Cambio Metrica -> aggiorna selectedParam e resetta limbMode se singolo valore
-  const handleCardParamChange = (cardId, newParamId) => {
+  // Step 2: Toggle Multi-Metrica (1-3 metriche contemporanee nella stessa scheda)
+  const handleToggleCardParam = (cardId, paramId) => {
     persistBlocks(
       reportBlocks.map((b) => {
         if (b.id !== cardId) return b;
-        const activeType = b.testType || inferTestTypeFromParam(newParamId, b.title);
-        const meta = getMetricMeta(activeType, newParamId);
+        const activeType = b.testType || inferTestTypeFromParam(b.selectedParam, b.title);
+        const current = normalizeSelectedParamsForTestType(
+          activeType,
+          b.selectedParams,
+          b.selectedParam
+        );
+
+        let nextList;
+        if (current.includes(paramId)) {
+          if (current.length <= 1) return b; // Mantieni almeno 1 metrica attiva
+          nextList = current.filter((id) => id !== paramId);
+        } else {
+          if (current.length >= 3) return b; // Max 3 metriche per scheda
+          nextList = [...current, paramId];
+        }
+
+        const anyLimb = nextList.some((pid) => getMetricMeta(activeType, pid)?.supportsLimb);
         return {
           ...b,
-          selectedParam: newParamId,
-          limbMode: meta?.supportsLimb ? b.limbMode || 'BOTH' : 'BOTH'
+          selectedParam: nextList[0],
+          selectedParams: nextList,
+          limbMode: anyLimb ? b.limbMode || 'BOTH' : 'BOTH'
         };
       })
     );
@@ -2108,15 +2361,19 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
     persistBlocks(next);
   };
 
-  // Aggiunge una nuova Scheda Grafico pre-selezionando il primo Test che ha dati reali per il paziente
+  // Aggiunge una nuova Scheda Grafico pre-selezionando il primo Test che ha dati reali (fino a 3 metriche)
   const handleAddMetricCard = () => {
     const chosenCategory = orderedTestCategories[0] || REPORT_TEST_CATEGORIES[0];
-    const bestMetric =
-      chosenCategory.metrics.find((m) =>
-        supabaseTests.some(
-          (t) => extractParamFromSingleTest(t, m.id, bodyMassKg, chosenCategory.id) !== null
-        )
-      ) || chosenCategory.metrics[0];
+    const recordedMetrics = chosenCategory.metrics.filter((m) =>
+      supabaseTests.some(
+        (t) => extractParamFromSingleTest(t, m.id, bodyMassKg, chosenCategory.id) !== null
+      )
+    );
+    const initialMetrics = (
+      recordedMetrics.length > 0 ? recordedMetrics : [chosenCategory.metrics[0]]
+    )
+      .slice(0, 3)
+      .map((m) => m.id);
 
     const newCard = {
       id: `card-${Date.now()}`,
@@ -2125,7 +2382,8 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
       title: chosenCategory.label,
       iconKey: chosenCategory.iconKey,
       citationKey: chosenCategory.citationKey,
-      selectedParam: bestMetric.id,
+      selectedParam: initialMetrics[0],
+      selectedParams: initialMetrics,
       limbMode: 'BOTH',
       colSpan: 1
     };
@@ -2458,13 +2716,19 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
                         </div>
                       </div>
 
-                      {/* Se è una Scheda Metrica: selezione gerarchica Step 1 (Test) -> Step 2 (Metrica) -> Step 3 (Arto) */}
+                      {/* Se è una Scheda Metrica: selezione Test (Step 1) -> Pills Multi-Metrica (1-3) -> Toggle Arto */}
                       {isMetric && (() => {
                         const activeType =
                           block.testType || inferTestTypeFromParam(block.selectedParam, block.title);
                         const cat = getTestCategoryById(activeType);
-                        const activeParam = normalizeMetricForTestType(activeType, block.selectedParam);
-                        const metricMeta = getMetricMeta(activeType, activeParam);
+                        const activeParams = normalizeSelectedParamsForTestType(
+                          activeType,
+                          block.selectedParams,
+                          block.selectedParam
+                        );
+                        const anyLimb = activeParams.some(
+                          (pid) => getMetricMeta(activeType, pid)?.supportsLimb
+                        );
                         const activeLimb = block.limbMode === 'SX' || block.limbMode === 'DX' ? block.limbMode : 'BOTH';
 
                         return (
@@ -2485,20 +2749,43 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
                               })}
                             </select>
 
-                            <select
-                              value={activeParam}
-                              onChange={(e) => handleCardParamChange(block.id, e.target.value)}
-                              className="w-full bg-slate-950 text-cyan-300 border border-slate-700 rounded-lg p-1.5 text-[11px] font-bold"
-                              title="Step 2: Metrica Specifica del Test"
-                            >
-                              {cat.metrics.map((m) => (
-                                <option key={m.id} value={m.id}>
-                                  {m.label}
-                                </option>
-                              ))}
-                            </select>
+                            <div className="flex flex-wrap gap-1 bg-slate-950 p-1.5 rounded-lg border border-slate-700">
+                              {cat.metrics.map((m) => {
+                                const slotIdx = activeParams.indexOf(m.id);
+                                const isSel = slotIdx !== -1;
+                                const pal = isSel
+                                  ? MULTI_METRIC_PALETTE[slotIdx] || MULTI_METRIC_PALETTE[0]
+                                  : null;
+                                const isLockedLast = isSel && activeParams.length <= 1;
+                                const isLockedMax = !isSel && activeParams.length >= 3;
 
-                            {metricMeta?.supportsLimb && (
+                                return (
+                                  <button
+                                    key={m.id}
+                                    type="button"
+                                    disabled={isLockedLast || isLockedMax}
+                                    onClick={() => handleToggleCardParam(block.id, m.id)}
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-bold border transition-all ${
+                                      isSel
+                                        ? 'bg-slate-800 text-white border-slate-500 cursor-pointer'
+                                        : isLockedMax
+                                        ? 'bg-slate-900 text-slate-600 border-slate-800 opacity-50 cursor-not-allowed'
+                                        : 'bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700 cursor-pointer'
+                                    }`}
+                                  >
+                                    {isSel && (
+                                      <span
+                                        className="w-2 h-2 rounded-full shrink-0"
+                                        style={{ backgroundColor: pal.stroke }}
+                                      />
+                                    )}
+                                    <span>{m.label}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            {anyLimb && (
                               <div className="grid grid-cols-3 gap-1 bg-slate-950 p-1 rounded-lg border border-slate-700">
                                 {[
                                   { id: 'BOTH', label: 'Entrambe SX+DX' },
@@ -2738,7 +3025,7 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
                         citationsMap={citationsMap}
                         onUpdateCitation={handleUpdateCitation}
                         onChangeTestType={handleCardTestTypeChange}
-                        onChangeParam={handleCardParamChange}
+                        onToggleParam={handleToggleCardParam}
                         onChangeLimbMode={handleCardLimbModeChange}
                         onChangeTitle={handleCardTitleChange}
                         onMoveBlock={handleMoveBlock}
