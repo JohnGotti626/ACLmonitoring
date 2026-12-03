@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
   X,
@@ -182,7 +182,6 @@ export const REPORT_TEST_CATEGORIES = [
     metrics: [
       { id: 'dj_rsi_mod', label: 'RSI (m/s)', supportsLimb: false },
       { id: 'dj_contact_time', label: 'Contact Time / GCT (ms)', supportsLimb: false },
-      { id: 'dj_jump_height', label: 'Jump Height (cm)', supportsLimb: false },
       { id: 'dj_landing_force', label: 'Peak Landing Force SX vs DX (N)', supportsLimb: true }
     ]
   },
@@ -222,10 +221,118 @@ const PARAM_LEGACY_ALIAS = {
   sl_cmj_rsi: 'sl_cmj_height',
   sl_cmj_depth: 'sl_cmj_height',
   sl_cmj_ct: 'sl_cmj_height',
+  dj_jump_height: 'dj_rsi_mod',
   dj_conc_impulse: 'dj_landing_force',
   dj_braking_impulse: 'dj_landing_force',
   dj_ttpf: 'dj_contact_time',
   sl_dj_braking: 'sl_dj_rsi'
+};
+
+const DEFAULT_FINAL_COMMENT_TEXT =
+  "Quadro clinico-funzionale in netta progressione con ottima risposta biologica dell'innesto e completa assenza di versamento articolare o dolore durante i carichi controllati. L'arto operato evidenzia un trend di recupero positivo su forza e parametri neuromuscolari; prosegue il lavoro differenziato mirato a colmare il residuo gap di simmetria verso il target LSI ≥ 90%.\nSi attende il benestare clinico del Chirurgo Ortopedico alla prossima visita di controllo prima di introdurre cambi di direzione ad alta intensità, contrasti e progressioni sport-specifiche sul campo.";
+
+const GRAFT_TYPE_SUGGESTIONS = [
+  'STG - Semitendinoso/Gracile',
+  'Tendine Rotuleo - BPTB',
+  'Tendine Quadricipitale',
+  'Allograft',
+  'STG + Sutura Meniscale',
+  'STG + Tenodesi Antero-Laterale (LET)'
+];
+
+const resolveOperatedSideCode = (patientOrStr) => {
+  const raw =
+    typeof patientOrStr === 'string'
+      ? patientOrStr
+      : patientOrStr?.lato_lesione || patientOrStr?.injured_side || patientOrStr?.ginocchio_operato || '';
+  const lower = String(raw).toLowerCase();
+  if (lower.includes('sx') || lower.includes('sinistr')) return 'SX';
+  return 'DX';
+};
+
+const parseIsoOrEuDate = (rawStr) => {
+  if (!rawStr) return null;
+  const s = String(rawStr).trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
+    const [y, m, d] = s.slice(0, 10).split('-').map(Number);
+    const dt = new Date(y, m - 1, d);
+    return isNaN(dt.getTime()) ? null : dt;
+  }
+  if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(s)) {
+    const [d, m, y] = s.split('/').map(Number);
+    const dt = new Date(y, m - 1, d);
+    return isNaN(dt.getTime()) ? null : dt;
+  }
+  return null;
+};
+
+const computePostOpMonthsLabel = (surgeryDateStr, referenceDateStr) => {
+  const surg = parseIsoOrEuDate(surgeryDateStr);
+  if (!surg) return null;
+  const ref = parseIsoOrEuDate(referenceDateStr) || new Date();
+  const diffDays = Math.round((ref.getTime() - surg.getTime()) / (1000 * 60 * 60 * 24));
+  if (diffDays < 0) return 'Pre-op';
+  const months = Math.max(1, Math.round(diffDays / 30.4375));
+  return `${months}° mese post-op`;
+};
+
+const createDefaultClinicalChecklistItems = () => [
+  {
+    id: `chk-med-${Date.now()}-1`,
+    tier: 'medical',
+    tierLabel: 'Validazione Medico-Ortopedica',
+    status: 'In attesa di visita',
+    text: 'Nulla osta clinico a cambi di direzione (COD), contrasti e progressione sport-specifica sul campo.',
+    checked: false
+  },
+  {
+    id: `chk-team-${Date.now()}-2`,
+    tier: 'team',
+    tierLabel: 'Monitoraggio Funzionale del Team',
+    status: 'In corso',
+    text: 'Assenza di versamento articolare / dolore (VAS ≤ 1/10) e progressione dei parametri LSI verso il target ≥ 90%.',
+    checked: true
+  }
+];
+
+const createDefaultWorkloadRows = (operatedSide = 'DX') => {
+  const op = operatedSide === 'SX' ? 'SX' : 'DX';
+  const healthy = op === 'SX' ? 'DX' : 'SX';
+  return [
+    {
+      id: `wl-def-${Date.now()}-1`,
+      exercise: 'Squat Bulgaro (Unilaterale)',
+      isUnilateral: true,
+      setsRepsOp: '4 × 6',
+      loadOp: '35 kg',
+      setsRepsHealthy: '2 × 6',
+      loadHealthy: '45 kg',
+      setsReps: `4×6 (${op}) / 2×6 (${healthy})`,
+      load: `35 kg (${op}) / 45 kg (${healthy})`
+    },
+    {
+      id: `wl-def-${Date.now()}-2`,
+      exercise: 'Leg Extension / Leg Curl Mono',
+      isUnilateral: true,
+      setsRepsOp: '4 × 8',
+      loadOp: '30 kg',
+      setsRepsHealthy: '2 × 8',
+      loadHealthy: '40 kg',
+      setsReps: `4×8 (${op}) / 2×8 (${healthy})`,
+      load: `30 kg (${op}) / 40 kg (${healthy})`
+    },
+    {
+      id: `wl-def-${Date.now()}-3`,
+      exercise: 'Back Squat / Trap Bar Deadlift',
+      isUnilateral: false,
+      setsRepsOp: '',
+      loadOp: '',
+      setsRepsHealthy: '',
+      loadHealthy: '',
+      setsReps: '4 × 6 reps',
+      load: '80% 1RM / 0.55 m/s'
+    }
+  ];
 };
 
 export const MULTI_METRIC_PALETTE = [
@@ -315,53 +422,16 @@ export function getMetricMeta(testTypeId, paramId) {
 export const DEFAULT_REPORT_CARDS = [
   {
     id: 'card-1',
-    testType: 'SL_DJ',
-    title: 'Single Leg Drop Jump (SL Drop Jump)',
-    icon: TrendingDown,
-    citationKey: 'djRsi',
-    selectedParam: 'sl_dj_rsi',
-    limbMode: 'BOTH'
-  },
-  {
-    id: 'card-2',
-    testType: 'DJ_BILATERALE',
-    title: 'Drop Jump Bipodalico',
-    icon: TrendingDown,
-    citationKey: 'lsiBrakingImpulse',
-    selectedParam: 'dj_landing_force',
-    limbMode: 'BOTH'
-  },
-  {
-    id: 'card-3',
-    testType: 'SL_CMJ',
-    title: 'Single Leg CMJ (SL CMJ)',
-    icon: Footprints,
-    citationKey: 'slCmjHeight',
-    selectedParam: 'sl_cmj_height',
-    limbMode: 'BOTH'
-  },
-  {
-    id: 'card-4',
-    testType: 'CMJ_BILATERALE',
-    title: 'CMJ Bipodalico',
-    icon: Zap,
-    citationKey: 'cmjRsiMod',
-    selectedParam: 'cmj_jump_height',
-    selectedParams: ['cmj_jump_height', 'cmj_rsi_mod', 'cmj_peak_power_bm'],
-    limbMode: 'BOTH'
-  },
-  {
-    id: 'card-5',
     testType: 'ISO_QUAD',
     title: 'ISO Push Quadricipite',
     icon: Activity,
     citationKey: 'lsiQuad',
     selectedParam: 'quad_max_force_lr',
-    selectedParams: ['quad_max_force_lr', 'quad_lsi_pct'],
+    selectedParams: ['quad_max_force_lr', 'quad_force_rel'],
     limbMode: 'BOTH'
   },
   {
-    id: 'card-6',
+    id: 'card-2',
     testType: 'ISO_CURL',
     title: 'ISO Push Leg Curl (Hamstring)',
     icon: Activity,
@@ -371,13 +441,33 @@ export const DEFAULT_REPORT_CARDS = [
     limbMode: 'BOTH'
   },
   {
-    id: 'card-7',
-    testType: 'IMTP_HOP',
-    title: 'IMTP & Hop Test',
+    id: 'card-3',
+    testType: 'CMJ_BILATERALE',
+    title: 'CMJ Bipodalico',
     icon: Zap,
-    citationKey: 'imtpForce',
-    selectedParam: 'imtp_peak_force',
-    selectedParams: ['imtp_peak_force', 'imtp_force_rel'],
+    citationKey: 'cmjRsiMod',
+    selectedParam: 'cmj_jump_height',
+    selectedParams: ['cmj_jump_height', 'cmj_rsi_mod', 'cmj_peak_power_bm'],
+    limbMode: 'BOTH'
+  },
+  {
+    id: 'card-4',
+    testType: 'SL_CMJ',
+    title: 'Single Leg CMJ (SL CMJ)',
+    icon: Footprints,
+    citationKey: 'slCmjHeight',
+    selectedParam: 'sl_cmj_height',
+    selectedParams: ['sl_cmj_height', 'sl_cmj_power'],
+    limbMode: 'BOTH'
+  },
+  {
+    id: 'card-5',
+    testType: 'DJ_BILATERALE',
+    title: 'Drop Jump Bipodalico',
+    icon: TrendingDown,
+    citationKey: 'lsiBrakingImpulse',
+    selectedParam: 'dj_rsi_mod',
+    selectedParams: ['dj_rsi_mod', 'dj_contact_time'],
     limbMode: 'BOTH'
   }
 ];
@@ -405,15 +495,22 @@ const calcDeltaPct = (curr, prev) => {
   return `${diff > 0 ? '↑ +' : '↓ '}${diff.toFixed(1)}%`;
 };
 
-const calcAsymmetryBadge = (leftVal, rightVal) => {
-  if (leftVal === null || rightVal === null || (leftVal <= 0 && rightVal <= 0)) return null;
-  const maxV = Math.max(leftVal, rightVal);
-  const minV = Math.min(leftVal, rightVal);
-  if (maxV <= 0) return null;
-  const asymPct = ((maxV - minV) / maxV) * 100;
-  if (asymPct < 0.5) return '0.0% Simmetrico';
-  const dominantSide = leftVal >= rightVal ? 'Left' : 'Right';
-  return `${asymPct.toFixed(1)}% ${dominantSide}`;
+const calcClinicalLsiSummary = (leftVal, rightVal, operatedSide = 'DX') => {
+  if (leftVal === null || rightVal === null || leftVal <= 0 || rightVal <= 0) return null;
+  const opSide = operatedSide === 'SX' ? 'SX' : 'DX';
+  const opVal = opSide === 'SX' ? leftVal : rightVal;
+  const healthyVal = opSide === 'SX' ? rightVal : leftVal;
+  if (healthyVal <= 0) return null;
+  const lsiPct = (opVal / healthyVal) * 100;
+  const deficitPct = lsiPct - 100;
+  const sign = deficitPct > 0 ? '+' : '';
+  return {
+    lsiPct,
+    lsiFormatted: `${lsiPct.toFixed(1)}%`,
+    deficitFormatted: `${sign}${deficitPct.toFixed(1)}%`,
+    operatedSide: opSide,
+    isTargetReached: lsiPct >= 90
+  };
 };
 
 /**
@@ -756,7 +853,8 @@ function resolveCardMetricData(
   allSortedTests,
   bodyMassKg = 75,
   limbMode = 'BOTH',
-  expectedTestType = null
+  expectedTestType = null,
+  operatedSide = 'DX'
 ) {
   const sortedTests = sortTestsByDate(Array.isArray(allSortedTests) ? allSortedTests : []);
   const resolvedParamId = PARAM_LEGACY_ALIAS[paramId] || paramId;
@@ -768,7 +866,6 @@ function resolveCardMetricData(
     dj_landing_force: 'N',
     dj_rsi_mod: 'm/s',
     dj_contact_time: 'ms',
-    dj_jump_height: 'cm',
     sl_cmj_height: 'cm',
     sl_cmj_power: 'W',
     sl_cmj_ecc_impulse: 'N·s',
@@ -802,7 +899,7 @@ function resolveCardMetricData(
       unit: dummyUnits[resolvedParamId] || '',
       leftChange: null,
       rightChange: null,
-      asymmetry: null,
+      lsiSummary: null,
       sourceDate: null,
       isHistoricalFallback: false,
       series: [],
@@ -833,7 +930,15 @@ function resolveCardMetricData(
   });
 
   if (validSessions.length === 0) {
-    return resolveCardMetricData(resolvedParamId, null, [], bodyMassKg, limbMode, expectedTestType);
+    return resolveCardMetricData(
+      resolvedParamId,
+      null,
+      [],
+      bodyMassKg,
+      limbMode,
+      expectedTestType,
+      operatedSide
+    );
   }
 
   // 2. Seleziona rigorosamente l'ULTIMO elemento cronologico per il riepilogo a sinistra
@@ -845,9 +950,9 @@ function resolveCardMetricData(
     const activeLimbMode = limbMode === 'SX' || limbMode === 'DX' ? limbMode : 'BOTH';
     const leftChange = prevEntry ? calcDeltaPct(latestSession.left, prevEntry.left) : null;
     const rightChange = prevEntry ? calcDeltaPct(latestSession.right, prevEntry.right) : null;
-    const asymmetry =
+    const lsiSummary =
       activeLimbMode === 'BOTH'
-        ? calcAsymmetryBadge(latestSession.left, latestSession.right)
+        ? calcClinicalLsiSummary(latestSession.left, latestSession.right, operatedSide)
         : null;
 
     return {
@@ -859,7 +964,7 @@ function resolveCardMetricData(
       unit: latestSession.unit,
       leftChange,
       rightChange,
-      asymmetry,
+      lsiSummary,
       sourceDate: latestSession.date,
       isHistoricalFallback:
         newestOverallTest && String(latestSession.testId) !== String(newestOverallTest.id),
@@ -879,7 +984,7 @@ function resolveCardMetricData(
       unit: latestSession.unit,
       leftChange: singleChange,
       rightChange: null,
-      asymmetry: null,
+      lsiSummary: null,
       sourceDate: latestSession.date,
       isHistoricalFallback:
         newestOverallTest && String(latestSession.testId) !== String(newestOverallTest.id),
@@ -913,7 +1018,8 @@ function resolveMultiMetricCardData(
   allSortedTests,
   bodyMassKg = 75,
   limbMode = 'BOTH',
-  expectedTestType = null
+  expectedTestType = null,
+  operatedSide = 'DX'
 ) {
   const sortedTests = sortTestsByDate(Array.isArray(allSortedTests) ? allSortedTests : []);
   const ids =
@@ -929,7 +1035,8 @@ function resolveMultiMetricCardData(
       sortedTests,
       bodyMassKg,
       meta?.supportsLimb ? limbMode : 'BOTH',
-      expectedTestType
+      expectedTestType,
+      operatedSide
     );
     return {
       paramId: pid,
@@ -971,18 +1078,21 @@ function resolveMultiMetricCardData(
     hasData: anyHasData,
     isHistoricalFallback: anyIsHistoricalFallback,
     sourceDate: latestSourceDate,
-    limbMode
+    limbMode,
+    operatedSide: operatedSide === 'SX' ? 'SX' : 'DX'
   };
 }
 
 // ============================================================================
 // 4. MICRO-GRAFICO SVG MULTI-METRICA CON SCALE Y INDIPENDENTI (15%-85% ALTEZZA)
 // ============================================================================
-function CardTrendChartSvg({ multiMetricData, metricData }) {
+function CardTrendChartSvg({ multiMetricData, metricData, operatedSide = 'DX' }) {
   // Supporta sia la nuova prop `multiMetricData` che eventuale singolo `metricData`
   const resolvedMulti = useMemo(() => {
     if (multiMetricData) return multiMetricData;
-    if (!metricData) return { metrics: [], timeline: [], hasData: false, limbMode: 'BOTH' };
+    if (!metricData) {
+      return { metrics: [], timeline: [], hasData: false, limbMode: 'BOTH', operatedSide };
+    }
     const tl = (metricData.series || []).map((s, idx) => ({
       testId: s.testId || `t-${idx}`,
       testIdx: s.testIdx ?? idx,
@@ -1002,19 +1112,36 @@ function CardTrendChartSvg({ multiMetricData, metricData }) {
       ],
       timeline: tl,
       hasData: metricData.hasData,
-      limbMode: metricData.limbMode || 'BOTH'
+      limbMode: metricData.limbMode || 'BOTH',
+      operatedSide
     };
-  }, [multiMetricData, metricData]);
+  }, [multiMetricData, metricData, operatedSide]);
 
-  const { metrics = [], timeline = [], hasData, limbMode = 'BOTH' } = resolvedMulti;
+  const {
+    metrics = [],
+    timeline = [],
+    hasData,
+    limbMode = 'BOTH',
+    operatedSide: activeOperatedSide = operatedSide
+  } = resolvedMulti;
+
+  const opSide = activeOperatedSide === 'SX' ? 'SX' : 'DX';
+  const showRightAxis =
+    metrics.filter((m) => m.hasData && m.series?.length > 0).length === 2 &&
+    !metrics.some((m) => m.isDual);
 
   const width = 280;
-  const height = 118;
-  const margin = { top: 20, right: 24, left: 22, bottom: 22 };
+  const height = 108;
+  const margin = {
+    top: 16,
+    right: showRightAxis ? 28 : 18,
+    left: 26,
+    bottom: 20
+  };
 
   if (!hasData || timeline.length === 0) {
     return (
-      <div className="relative w-full h-[118px] bg-slate-50 print:bg-white border border-slate-200 rounded-lg p-1.5 flex flex-col items-center justify-center text-center font-sans">
+      <div className="relative w-full h-[96px] bg-slate-50 print:bg-white border border-slate-200 rounded-lg p-1.5 flex flex-col items-center justify-center text-center font-sans">
         <span className="text-[8.5px] font-bold text-slate-400 leading-tight">
           Nessun dato registrato
         </span>
@@ -1035,13 +1162,19 @@ function CardTrendChartSvg({ multiMetricData, metricData }) {
     timelineIndexByKey.set(String(t.testId || `${t.date}-${t.testIdx}`), i);
   });
 
-  // Costruisce le linee da tracciare (ogni metrica normalizzata INDIPENDENTEMENTE tra il 15% e l'85%)
+  // Costruisce le linee da tracciare (ogni metrica normalizzata su scala indipendente)
   const lines = [];
-  const laneBounds = [
-    [0.15, 0.85],
-    [0.22, 0.78],
-    [0.29, 0.71]
-  ];
+  const axisRanges = [];
+  const laneBounds = showRightAxis
+    ? [
+        [0.14, 0.72],
+        [0.28, 0.86]
+      ]
+    : [
+        [0.15, 0.85],
+        [0.22, 0.78],
+        [0.29, 0.71]
+      ];
 
   metrics.forEach((m, metricSlotIdx) => {
     if (!m.hasData || !m.series || m.series.length === 0) return;
@@ -1062,15 +1195,32 @@ function CardTrendChartSvg({ multiMetricData, metricData }) {
     });
 
     if (rawVals.length === 0) return;
-    const sMin = Math.min(...rawVals);
-    const sMax = Math.max(...rawVals);
+    const rawMin = Math.min(...rawVals);
+    const rawMax = Math.max(...rawVals);
+    const rawSpan = rawMax - rawMin;
+    const pad = rawSpan > 0 ? rawSpan * 0.1 : Math.max(Math.abs(rawMin) * 0.1, 1);
+    const sMin = rawMin - pad;
+    const sMax = rawMax + pad;
     const valSpan = sMax - sMin;
+
     const [topFrac, botFrac] =
       metrics.length > 1
         ? laneBounds[metricSlotIdx % laneBounds.length]
         : [0.15, 0.85];
 
-    // Normalizza indipendentemente ciascuna serie tra 15% e 85% (con leggera separazione tra metriche)
+    axisRanges.push({
+      slotIdx: metricSlotIdx,
+      min: rawMin,
+      max: rawMax,
+      decimals: m.decimals ?? 1,
+      unit: m.unit || '',
+      topY: margin.top + plotH * topFrac,
+      botY: margin.top + plotH * botFrac,
+      stroke: m.isDual ? '#0284c7' : m.palette.stroke,
+      labelFill: m.isDual ? '#0369a1' : m.palette.labelFill
+    });
+
+    // Normalizza indipendentemente ciascuna serie tra topFrac e botFrac
     const normalizeY = (val, fallbackLaneIdx = 0) => {
       if (valSpan > 0) {
         const ratio = (val - sMin) / valSpan; // 0..1
@@ -1082,6 +1232,9 @@ function CardTrendChartSvg({ multiMetricData, metricData }) {
     };
 
     if (m.isDual) {
+      const isLeftOperated = opSide === 'SX';
+      const isRightOperated = opSide === 'DX';
+
       if (showLeft) {
         const pts = m.series
           .map((s) => {
@@ -1098,15 +1251,16 @@ function CardTrendChartSvg({ multiMetricData, metricData }) {
           .filter(Boolean);
 
         if (pts.length > 0) {
+          const shortPrefix = metrics.length === 1 ? '' : `${m.label.split('(')[0].trim()} `;
           lines.push({
             key: `${m.paramId}-sx`,
-            legendLabel: metrics.length === 1 ? 'SX' : `${m.label.split('(')[0].trim()} SX`,
-            stroke: '#2563eb',
-            labelFill: '#1e3a8a',
-            dotClass: 'bg-blue-600',
+            legendLabel: `${shortPrefix}SX ${isLeftOperated ? '(Op.)' : '(Sano)'}`.trim(),
+            stroke: isLeftOperated ? '#0284c7' : '#64748b',
+            labelFill: isLeftOperated ? '#0369a1' : '#475569',
+            dotClass: isLeftOperated ? 'bg-sky-600' : 'bg-slate-500',
             decimals: m.decimals ?? 1,
             unit: m.unit || '',
-            dy: -7,
+            dy: isLeftOperated ? -8 : 11,
             points: pts
           });
         }
@@ -1128,15 +1282,16 @@ function CardTrendChartSvg({ multiMetricData, metricData }) {
           .filter(Boolean);
 
         if (pts.length > 0) {
+          const shortPrefix = metrics.length === 1 ? '' : `${m.label.split('(')[0].trim()} `;
           lines.push({
             key: `${m.paramId}-dx`,
-            legendLabel: metrics.length === 1 ? 'DX' : `${m.label.split('(')[0].trim()} DX`,
-            stroke: '#dc2626',
-            labelFill: '#7f1d1d',
-            dotClass: 'bg-red-600',
+            legendLabel: `${shortPrefix}DX ${isRightOperated ? '(Op.)' : '(Sano)'}`.trim(),
+            stroke: isRightOperated ? '#0284c7' : '#64748b',
+            labelFill: isRightOperated ? '#0369a1' : '#475569',
+            dotClass: isRightOperated ? 'bg-sky-600' : 'bg-slate-500',
             decimals: m.decimals ?? 1,
             unit: m.unit || '',
-            dy: showLeft ? 12 : -7,
+            dy: showLeft ? (isRightOperated ? -8 : 11) : -8,
             points: pts
           });
         }
@@ -1166,34 +1321,62 @@ function CardTrendChartSvg({ multiMetricData, metricData }) {
           dotClass: m.palette.dotClass,
           decimals: m.decimals ?? 1,
           unit: m.unit || '',
-          dy: lineSlot % 2 === 0 ? -7 : 12,
+          dy: lineSlot % 2 === 0 ? -8 : 11,
           points: pts
         });
       }
     }
   });
 
-  // Evita sovrapposizioni tra etichette numeriche alla stessa ascissa temporale
+  // Evita rigorosamente sovrapposizioni tra etichette numeriche, punti e assi
+  const allPoints = lines.flatMap((l) => l.points);
   const placedLabels = [];
+  const minLabelY = 10;
+  const maxLabelY = height - margin.bottom - 3;
+
   lines.forEach((line) => {
     line.points = line.points.map((pt) => {
-      const candidateDys = [line.dy, line.dy === -7 ? 12 : -7, -15, 19];
-      let chosenDy = candidateDys[0];
-      for (const dyOpt of candidateDys) {
-        const labelY = pt.y + dyOpt;
-        const collides = placedLabels.some(
-          (prev) => Math.abs(prev.x - pt.x) < 24 && Math.abs(prev.y - labelY) < 9.5
+      const baseDy = line.dy;
+      const altDy = baseDy < 0 ? 11 : -8;
+      const candidates = [
+        { dx: 0, dy: baseDy },
+        { dx: 0, dy: altDy },
+        { dx: 0, dy: baseDy < 0 ? -13 : 15 },
+        { dx: 0, dy: altDy < 0 ? -13 : 15 },
+        { dx: -11, dy: baseDy },
+        { dx: 11, dy: baseDy },
+        { dx: -11, dy: altDy },
+        { dx: 11, dy: altDy }
+      ];
+
+      let chosen = candidates[0];
+      for (const cand of candidates) {
+        const lx = pt.x + cand.dx;
+        const ly = pt.y + cand.dy;
+        if (ly < minLabelY || ly > maxLabelY) continue;
+        const hitsLabel = placedLabels.some(
+          (prev) => Math.abs(prev.x - lx) < 23 && Math.abs(prev.y - ly) < 10.5
         );
-        if (!collides) {
-          chosenDy = dyOpt;
+        const hitsOtherDot = allPoints.some(
+          (other) =>
+            (Math.abs(other.x - pt.x) > 0.5 || Math.abs(other.y - pt.y) > 0.5) &&
+            Math.abs(other.x - lx) < 15 &&
+            Math.abs(other.y - (ly - 3)) < 8.5
+        );
+        if (!hitsLabel && !hitsOtherDot) {
+          chosen = cand;
           break;
         }
       }
-      placedLabels.push({ x: pt.x, y: pt.y + chosenDy });
-      return { ...pt, ptDy: chosenDy };
+      const finalY = Math.max(minLabelY, Math.min(maxLabelY, pt.y + chosen.dy));
+      const finalX = pt.x + chosen.dx;
+      placedLabels.push({ x: finalX, y: finalY });
+      return { ...pt, ptDx: chosen.dx, ptDy: finalY - pt.y };
     });
   });
 
+  const leftAxis = axisRanges[0] || null;
+  const rightAxis = showRightAxis ? axisRanges[1] || null : null;
   const gridRatios = [0.15, 0.5, 0.85];
 
   return (
@@ -1216,13 +1399,13 @@ function CardTrendChartSvg({ multiMetricData, metricData }) {
           ))}
         </div>
         <span className="text-[6.5px] font-mono font-bold text-slate-500 shrink-0">
-          {timeline.length} {timeline.length === 1 ? 'val.' : 'val.'}
+          {timeline.length} val.
         </span>
       </div>
 
       <svg
         width="100%"
-        height="104"
+        height="94"
         viewBox={`0 0 ${width} ${height}`}
         className="overflow-visible block"
       >
@@ -1242,6 +1425,73 @@ function CardTrendChartSvg({ multiMetricData, metricData }) {
             />
           );
         })}
+
+        {/* Asse Y Sinistro (e Asse Y Destro in caso di Doppio Asse es. Drop Jump RSI vs GCT) */}
+        {leftAxis && (
+          <g className="font-mono">
+            <line
+              x1={margin.left}
+              y1={margin.top}
+              x2={margin.left}
+              y2={height - margin.bottom}
+              stroke="#cbd5e1"
+              strokeWidth="0.7"
+            />
+            <text
+              x={margin.left - 3}
+              y={leftAxis.topY + 2}
+              textAnchor="end"
+              fontSize="6.5"
+              fill={leftAxis.labelFill}
+              fontWeight="700"
+            >
+              {formatNum(leftAxis.max, leftAxis.decimals)}
+            </text>
+            <text
+              x={margin.left - 3}
+              y={leftAxis.botY + 2}
+              textAnchor="end"
+              fontSize="6.5"
+              fill={leftAxis.labelFill}
+              fontWeight="700"
+            >
+              {formatNum(leftAxis.min, leftAxis.decimals)}
+            </text>
+          </g>
+        )}
+
+        {rightAxis && (
+          <g className="font-mono">
+            <line
+              x1={width - margin.right}
+              y1={margin.top}
+              x2={width - margin.right}
+              y2={height - margin.bottom}
+              stroke="#cbd5e1"
+              strokeWidth="0.7"
+            />
+            <text
+              x={width - margin.right + 3}
+              y={rightAxis.topY + 2}
+              textAnchor="start"
+              fontSize="6.5"
+              fill={rightAxis.labelFill}
+              fontWeight="700"
+            >
+              {formatNum(rightAxis.max, rightAxis.decimals)}
+            </text>
+            <text
+              x={width - margin.right + 3}
+              y={rightAxis.botY + 2}
+              textAnchor="start"
+              fontSize="6.5"
+              fill={rightAxis.labelFill}
+              fontWeight="700"
+            >
+              {formatNum(rightAxis.min, rightAxis.decimals)}
+            </text>
+          </g>
+        )}
 
         {/* Linea Asse X & Tick Date (DD/MM) */}
         <line
@@ -1280,7 +1530,7 @@ function CardTrendChartSvg({ multiMetricData, metricData }) {
           );
         })}
 
-        {/* Curve Indipendenti + Dots (r=3.5) + Valori Reali Statici */}
+        {/* Curve Indipendenti + Dots (r=3.3) + Valori Reali Statici */}
         {lines.map((line) => {
           const polyPoints = line.points.map((p) => `${p.x},${p.y}`).join(' ');
           return (
@@ -1300,18 +1550,18 @@ function CardTrendChartSvg({ multiMetricData, metricData }) {
                   <circle
                     cx={p.x}
                     cy={p.y}
-                    r={3.5}
+                    r={3.2}
                     fill={line.stroke}
                     stroke="#ffffff"
                     strokeWidth="1"
                   />
                   <text
-                    x={p.x}
+                    x={p.x + (p.ptDx ?? 0)}
                     y={p.y}
                     dy={p.ptDy ?? line.dy}
                     textAnchor="middle"
                     fill={line.labelFill}
-                    className="text-[9px] font-bold select-none"
+                    className="text-[8.5px] font-bold select-none"
                   >
                     {formatNum(p.val, line.decimals)}
                   </text>
@@ -1342,14 +1592,11 @@ function ValdMetricCard({
   tests,
   selectedTest,
   bodyMassKg,
+  operatedSide = 'DX',
   testAvailabilityMap = {},
-  showCitations,
-  citationsMap,
-  onUpdateCitation,
   onChangeTestType,
   onToggleParam,
   onChangeLimbMode,
-  onChangeTitle,
   onMoveBlock,
   onToggleColSpan,
   onInsertNoteAfter,
@@ -1358,10 +1605,10 @@ function ValdMetricCard({
   onDragOver,
   onDrop
 }) {
-  const [isEditingRationale, setIsEditingRationale] = useState(false);
   const activeTestType =
     card.testType || inferTestTypeFromParam(card.selectedParam, card.title);
   const activeCategory = getTestCategoryById(activeTestType);
+  const opSide = operatedSide === 'SX' ? 'SX' : 'DX';
 
   const activeParams = useMemo(
     () =>
@@ -1386,12 +1633,6 @@ function ValdMetricCard({
 
   const IconComp = card.icon || ICON_BY_KEY[card.iconKey || activeCategory.iconKey] || Activity;
 
-  const citationKey = card.citationKey || activeCategory.citationKey || 'lsiQuad';
-  const citation =
-    (citationsMap && citationsMap[citationKey]) ||
-    EVIDENCE_BASED_CITATIONS[citationKey] ||
-    EVIDENCE_BASED_CITATIONS.lsiQuad;
-
   const orderedCategories = useMemo(() => {
     return [...REPORT_TEST_CATEGORIES].sort((a, b) => {
       const aHas = testAvailabilityMap[a.id] ? 1 : 0;
@@ -1408,9 +1649,10 @@ function ValdMetricCard({
         tests,
         bodyMassKg,
         activeLimbMode,
-        activeTestType
+        activeTestType,
+        opSide
       ),
-    [activeParams, selectedTest, tests, bodyMassKg, activeLimbMode, activeTestType]
+    [activeParams, selectedTest, tests, bodyMassKg, activeLimbMode, activeTestType, opSide]
   );
 
   const { metrics = [], sourceDate, isHistoricalFallback } = multiMetricData;
@@ -1429,10 +1671,10 @@ function ValdMetricCard({
       onDragOver={(e) => onDragOver && onDragOver(e, index)}
       onDrop={() => onDrop && onDrop(index)}
       style={{ breakInside: 'avoid', pageBreakInside: 'avoid' }}
-      className={`print-report-card report-card-vald ${spanClass} bg-white print:bg-white print:text-black print:shadow-none border border-slate-200 print:border-slate-300 rounded-xl p-3 print:p-2.5 shadow-2xs space-y-1.5 flex flex-col justify-between break-inside-avoid text-slate-900 font-sans transition-all`}
+      className={`print-report-card report-card-vald ${spanClass} bg-white print:bg-white print:text-black print:shadow-none border border-slate-200 print:border-slate-300 rounded-xl p-2.5 print:p-2 shadow-2xs space-y-1 flex flex-col justify-between break-inside-avoid text-slate-900 font-sans transition-all`}
     >
       {/* HEADER CARD: STEP 1 TEST SELECTOR + MULTI-METRIC TOGGLE PILLS (1-3) + LIMB TOGGLE */}
-      <div className="flex items-start justify-between border-b border-slate-200 pb-1.5 gap-1.5">
+      <div className="flex items-start justify-between border-b border-slate-200 pb-1 gap-1.5">
         <div className="flex items-start gap-1.5 min-w-0 flex-1">
           <div
             className="p-0.5 rounded bg-slate-100 border border-slate-300 text-slate-700 shrink-0 cursor-grab no-print mt-0.5"
@@ -1441,16 +1683,16 @@ function ValdMetricCard({
             <GripVertical className="w-3 h-3" />
           </div>
           <div className="p-1 rounded-md bg-slate-50 print:bg-white border border-slate-200 text-slate-700 print:text-black shrink-0">
-            <IconComp className="w-4 h-4 print:w-3.5 print:h-3.5" />
+            <IconComp className="w-3.5 h-3.5 print:w-3 print:h-3" />
           </div>
-          <div className="min-w-0 flex-1 space-y-1">
+          <div className="min-w-0 flex-1 space-y-0.5">
             {/* STEP 1: SELECTOR TEST CLINICO + LIMB MODE */}
             <div className="flex items-center gap-1.5 flex-wrap">
               <select
                 value={activeTestType}
                 onChange={(e) => onChangeTestType && onChangeTestType(card.id, e.target.value)}
-                title="Step 1: Seleziona il Test Clinico (aggiorna titolo, metriche e bibliografia)"
-                className="bg-transparent hover:bg-slate-100 text-slate-900 text-[11px] font-black border border-transparent hover:border-slate-300 focus:border-cyan-600 rounded px-0.5 py-0 focus:outline-none cursor-pointer max-w-[230px] truncate no-print"
+                title="Step 1: Seleziona il Test Clinico"
+                className="bg-transparent hover:bg-slate-100 text-slate-900 text-[10.5px] font-black border border-transparent hover:border-slate-300 focus:border-cyan-600 rounded px-0.5 py-0 focus:outline-none cursor-pointer max-w-[230px] truncate no-print"
               >
                 {orderedCategories.map((cat) => {
                   const hasData = Boolean(testAvailabilityMap[cat.id]);
@@ -1462,7 +1704,7 @@ function ValdMetricCard({
                 })}
               </select>
 
-              <h4 className="hidden print-only-inline text-[11px] font-black text-slate-900 print:text-black leading-tight">
+              <h4 className="hidden print-only-inline text-[10.5px] font-black text-slate-900 print:text-black leading-tight">
                 {displayTitle}
               </h4>
 
@@ -1477,6 +1719,7 @@ function ValdMetricCard({
                     { id: 'DX', label: 'Solo DX', shortLabel: 'Solo DX' }
                   ].map((opt) => {
                     const isSel = activeLimbMode === opt.id;
+                    const isOpBtn = opt.id === opSide;
                     return (
                       <button
                         key={opt.id}
@@ -1485,11 +1728,11 @@ function ValdMetricCard({
                         title={opt.label}
                         className={`px-1 py-0.2 rounded text-[7px] font-extrabold transition-colors cursor-pointer ${
                           isSel
-                            ? opt.id === 'SX'
-                              ? 'bg-blue-600 text-white'
-                              : opt.id === 'DX'
-                              ? 'bg-red-600 text-white'
-                              : 'bg-slate-800 text-white'
+                            ? opt.id === 'BOTH'
+                              ? 'bg-slate-800 text-white'
+                              : isOpBtn
+                              ? 'bg-sky-600 text-white'
+                              : 'bg-slate-600 text-white'
                             : 'text-slate-600 hover:text-slate-900'
                         }`}
                       >
@@ -1536,7 +1779,7 @@ function ValdMetricCard({
                         ? `Rimuovi ${m.label}`
                         : `Aggiungi ${m.label} al grafico (max 3)`
                     }
-                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[7.5px] font-extrabold border transition-all ${
+                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[7px] font-extrabold border transition-all ${
                       isSelected
                         ? `${palette.pillActiveClass} ${
                             isLockedLast ? 'cursor-default' : 'cursor-pointer'
@@ -1556,7 +1799,7 @@ function ValdMetricCard({
             </div>
 
             {/* VERSIONE PULITA SOLO STAMPA A4 DELLE METRICHE ATTIVE */}
-            <div className="hidden print-only-inline text-[7.5px] font-bold text-slate-700 print:text-black leading-tight">
+            <div className="hidden print-only-inline text-[7px] font-bold text-slate-700 print:text-black leading-tight">
               {activeParams
                 .map((pid) => getMetricMeta(activeTestType, pid)?.label || pid)
                 .join(' • ')}
@@ -1625,6 +1868,8 @@ function ValdMetricCard({
             const showLeft = !isDual || activeLimbMode === 'BOTH' || activeLimbMode === 'SX';
             const showRight = isDual && (activeLimbMode === 'BOTH' || activeLimbMode === 'DX');
             const isCompact = metrics.length > 1;
+            const isLeftOp = opSide === 'SX';
+            const isRightOp = opSide === 'DX';
 
             return (
               <div
@@ -1648,8 +1893,12 @@ function ValdMetricCard({
                   <div className="space-y-0.5">
                     {showLeft && (
                       <div className="flex items-baseline justify-between gap-1 leading-tight flex-wrap">
-                        <span className="text-[7px] font-extrabold text-blue-700 uppercase">
-                          SX
+                        <span
+                          className={`text-[7px] font-extrabold uppercase ${
+                            isLeftOp ? 'text-sky-700' : 'text-slate-500'
+                          }`}
+                        >
+                          SX {isLeftOp ? '(Op.)' : '(Sano)'}
                         </span>
                         <strong
                           className={`${
@@ -1658,14 +1907,12 @@ function ValdMetricCard({
                         >
                           {m.leftFormatted}{' '}
                           {m.leftFormatted !== 'N/D' && (
-                            <span className="text-[7.5px] font-bold text-slate-600">
-                              {m.unit}
-                            </span>
+                            <span className="text-[7px] font-bold text-slate-600">{m.unit}</span>
                           )}
                         </strong>
                         {m.leftChange && (
                           <span
-                            className={`text-[6.5px] font-extrabold px-1 rounded border leading-tight ${
+                            className={`text-[6.2px] font-extrabold px-1 rounded border leading-tight ${
                               m.leftChange.startsWith('↓')
                                 ? 'text-amber-700 bg-amber-50 print:bg-white border-amber-200'
                                 : 'text-emerald-700 bg-emerald-50 print:bg-white border-emerald-200'
@@ -1679,8 +1926,12 @@ function ValdMetricCard({
 
                     {showRight && (
                       <div className="flex items-baseline justify-between gap-1 leading-tight flex-wrap">
-                        <span className="text-[7px] font-extrabold text-red-700 uppercase">
-                          DX
+                        <span
+                          className={`text-[7px] font-extrabold uppercase ${
+                            isRightOp ? 'text-sky-700' : 'text-slate-500'
+                          }`}
+                        >
+                          DX {isRightOp ? '(Op.)' : '(Sano)'}
                         </span>
                         <strong
                           className={`${
@@ -1689,14 +1940,12 @@ function ValdMetricCard({
                         >
                           {m.rightFormatted}{' '}
                           {m.rightFormatted !== 'N/D' && (
-                            <span className="text-[7.5px] font-bold text-slate-600">
-                              {m.unit}
-                            </span>
+                            <span className="text-[7px] font-bold text-slate-600">{m.unit}</span>
                           )}
                         </strong>
                         {m.rightChange && (
                           <span
-                            className={`text-[6.5px] font-extrabold px-1 rounded border leading-tight ${
+                            className={`text-[6.2px] font-extrabold px-1 rounded border leading-tight ${
                               m.rightChange.startsWith('↓')
                                 ? 'text-amber-700 bg-amber-50 print:bg-white border-amber-200'
                                 : 'text-emerald-700 bg-emerald-50 print:bg-white border-emerald-200'
@@ -1708,9 +1957,19 @@ function ValdMetricCard({
                       </div>
                     )}
 
-                    {m.asymmetry && activeLimbMode === 'BOTH' && (
-                      <div className="text-[6.8px] font-extrabold text-blue-800 leading-tight">
-                        Asym. <span className="font-black">{m.asymmetry}</span>
+                    {m.lsiSummary && activeLimbMode === 'BOTH' && (
+                      <div className="pt-0.5 border-t border-slate-200/70 leading-tight">
+                        <div
+                          className={`text-[8px] font-black ${
+                            m.lsiSummary.isTargetReached ? 'text-emerald-700' : 'text-sky-700'
+                          } print:text-black`}
+                        >
+                          LSI: {m.lsiSummary.lsiFormatted}
+                        </div>
+                        <div className="text-[6.5px] font-bold text-slate-600 print:text-slate-700">
+                          Deficit arto operato {m.lsiSummary.operatedSide}:{' '}
+                          {m.lsiSummary.deficitFormatted}
+                        </div>
                       </div>
                     )}
                   </div>
@@ -1718,17 +1977,17 @@ function ValdMetricCard({
                   <div className="flex items-baseline justify-between gap-1 flex-wrap leading-tight">
                     <div
                       className={`${
-                        isCompact ? 'text-xs' : 'text-sm'
+                        isCompact ? 'text-[11px]' : 'text-sm'
                       } font-black text-slate-900 print:text-black tracking-tight`}
                     >
                       {m.leftFormatted}{' '}
                       {m.leftFormatted !== 'N/D' && (
-                        <span className="text-[8px] font-bold text-slate-600">{m.unit}</span>
+                        <span className="text-[7.5px] font-bold text-slate-600">{m.unit}</span>
                       )}
                     </div>
                     {m.leftChange && (
                       <span
-                        className={`inline-block text-[6.8px] font-extrabold px-1 rounded border leading-tight ${
+                        className={`inline-block text-[6.5px] font-extrabold px-1 rounded border leading-tight ${
                           m.leftChange.startsWith('↓')
                             ? 'text-amber-700 bg-amber-50 print:bg-white border-amber-200'
                             : 'text-emerald-700 bg-emerald-50 print:bg-white border-emerald-200'
@@ -1746,57 +2005,19 @@ function ValdMetricCard({
 
         {/* MICRO-CHART MULTI-METRICA SVG CON SCALE Y INDIPENDENTI */}
         <div className="col-span-7">
-          <CardTrendChartSvg multiMetricData={multiMetricData} activeLimbMode={activeLimbMode} />
+          <CardTrendChartSvg
+            multiMetricData={multiMetricData}
+            activeLimbMode={activeLimbMode}
+            operatedSide={opSide}
+          />
         </div>
       </div>
-
-      {/* FOOTER CARD: REFERENCE SCIENTIFICA SINCRONIZZATA CON IL TEST + RATIONALE */}
-      {showCitations && (
-        <div className="pt-1 border-t border-slate-200">
-          <div className="w-full bg-slate-50 print:bg-white border border-slate-200 rounded p-1.5 text-[9.5px] print:text-[8px] leading-tight text-slate-700 print:text-black">
-            <div className="flex items-center justify-between gap-1">
-              <span className="font-extrabold text-slate-900 print:text-black text-[8px] print:text-[7px] uppercase tracking-wider leading-tight">
-                Ref: {citation.authors} ({citation.journal})
-              </span>
-              <button
-                type="button"
-                onClick={() => setIsEditingRationale((v) => !v)}
-                className="text-cyan-700 hover:text-cyan-900 font-bold text-[7px] flex items-center gap-0.5 no-print cursor-pointer shrink-0"
-                title="Modifica il Rationale di questa scheda"
-              >
-                <Edit3 className="w-2.5 h-2.5" />
-                <span>{isEditingRationale ? 'Chiudi' : 'Modifica'}</span>
-              </button>
-            </div>
-
-            {isEditingRationale ? (
-              <div className="mt-1 space-y-1 no-print">
-                <textarea
-                  rows={2}
-                  value={citation.rationale || ''}
-                  onChange={(e) =>
-                    onUpdateCitation &&
-                    onUpdateCitation(citationKey, { rationale: e.target.value })
-                  }
-                  className="w-full bg-white border border-cyan-500 rounded p-1 text-[8px] text-slate-900 focus:outline-none"
-                  placeholder="Scrivi il Rationale clinico personalizzato..."
-                />
-              </div>
-            ) : null}
-
-            <div className="text-[9px] print:text-[7.5px] text-slate-700 print:text-black italic mt-0.5 leading-tight">
-              <strong className="not-italic text-slate-900 print:text-black">Rationale:</strong>{' '}
-              {citation.rationale}
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
 
-// Costruisce la sequenza predefinita di blocchi completamente ordinabili
-function buildDefaultReportBlocks(initialFinalComment = '') {
+// Costruisce la sequenza predefinita di blocchi completamente ordinabili per 1 singola pagina A4
+function buildDefaultReportBlocks(initialFinalComment = '', operatedSide = 'DX') {
   const metricBlocks = DEFAULT_REPORT_CARDS.map((c) => {
     const normalizedParams = normalizeSelectedParamsForTestType(
       c.testType,
@@ -1824,6 +2045,11 @@ function buildDefaultReportBlocks(initialFinalComment = '') {
     };
   });
 
+  const resolvedNote =
+    initialFinalComment && String(initialFinalComment).trim().length > 0
+      ? initialFinalComment
+      : DEFAULT_FINAL_COMMENT_TEXT;
+
   return [
     {
       id: 'block-ikdc',
@@ -1833,24 +2059,56 @@ function buildDefaultReportBlocks(initialFinalComment = '') {
     },
     ...metricBlocks,
     {
+      id: 'block-checklist-default',
+      type: 'checklist',
+      title: 'Checklist Clinica & Validazione Ortopedica',
+      items: createDefaultClinicalChecklistItems(),
+      colSpan: 1
+    },
+    {
+      id: 'block-workloads-default',
+      type: 'workloads',
+      title: 'Carichi di Lavoro — Strength & Conditioning',
+      rows: createDefaultWorkloadRows(operatedSide),
+      colSpan: 2
+    },
+    {
       id: 'block-final-comment',
       type: 'final_comment',
       title: 'Commento Finale & Conclusioni del Team',
       subtitle: 'Valutazione Funzionale & Indicazioni Operative',
-      content: initialFinalComment || '',
-      colSpan: 2
-    },
-    {
-      id: 'block-bibliography',
-      type: 'bibliography',
-      title: 'Note & Riferimenti Bibliografici Scientifici (Evidence-Based ACL RTS)',
+      content: resolvedNote,
       colSpan: 2
     }
   ];
 }
 
+// Textarea auto-espandibile senza altezza fissa né scroll interno
+function AutoResizeTextarea({ value, onChange, placeholder, className = '', minRows = 2 }) {
+  const ref = useRef(null);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight}px`;
+  }, [value]);
+
+  return (
+    <textarea
+      ref={ref}
+      rows={minRows}
+      value={value}
+      onChange={onChange}
+      placeholder={placeholder}
+      style={{ height: 'auto', overflow: 'hidden' }}
+      className={className}
+    />
+  );
+}
+
 // ============================================================================
-// 5B. BLOCCHI AGGIUNTIVI: CHECKLIST CLINICA & TABELLA CARICHI DI LAVORO
+// 5B. BLOCCHI AGGIUNTIVI: CHECKLIST CLINICA A 2 LIVELLI & TABELLA CARICHI S&C
 // ============================================================================
 function ReportChecklistBlock({
   block,
@@ -1866,12 +2124,12 @@ function ReportChecklistBlock({
   onRemoveBlock,
   onToggleItem,
   onUpdateItemText,
+  onUpdateItemMeta,
   onAddItem,
   onRemoveItem
 }) {
   const [newItemText, setNewItemText] = useState('');
   const items = Array.isArray(block.items) ? block.items : [];
-  const completedCount = items.filter((it) => it.checked).length;
 
   const handleSubmitNew = (e) => {
     e.preventDefault();
@@ -1887,27 +2145,27 @@ function ReportChecklistBlock({
       onDragOver={(e) => onDragOver && onDragOver(e, index)}
       onDrop={() => onDrop && onDrop(index)}
       style={{ breakInside: 'avoid', pageBreakInside: 'avoid' }}
-      className={`print-report-section break-inside-avoid ${spanClass} p-2.5 print:p-2 bg-white print:bg-white text-slate-900 print:text-black border border-slate-200 print:border-slate-300 rounded-xl space-y-1.5 shadow-2xs print:shadow-none`}
+      className={`print-report-section break-inside-avoid ${spanClass} p-2.5 print:p-2 bg-white print:bg-white text-slate-900 print:text-black border border-slate-200 print:border-slate-300 rounded-xl space-y-1.5 shadow-2xs print:shadow-none flex flex-col justify-between`}
     >
-      <div className="flex items-center justify-between border-b border-slate-200 pb-1 gap-2">
+      <div className="flex items-center justify-between border-b border-slate-200 pb-1 gap-1.5">
         <div className="flex items-center gap-1.5 min-w-0 flex-1">
           <GripVertical className="w-3.5 h-3.5 text-slate-400 cursor-grab no-print shrink-0" />
-          <CheckSquare className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+          <CheckSquare className="w-3.5 h-3.5 text-sky-700 shrink-0" />
           <input
             type="text"
             value={block.title || ''}
             onChange={(e) => onUpdateField(block.id, 'title', e.target.value)}
-            placeholder="Checklist Clinica — Criteri Return to Sport"
+            placeholder="Checklist Clinica & Validazione Ortopedica"
             className="font-extrabold text-slate-900 uppercase tracking-wider text-[8.5px] bg-transparent border-b border-transparent hover:border-slate-300 focus:border-cyan-600 focus:outline-none w-full no-print"
           />
           <span className="hidden print-only-inline font-extrabold text-slate-900 print:text-black uppercase tracking-wider text-[8.5px]">
-            {block.title || 'Checklist Clinica — Criteri Return to Sport'}
+            {block.title || 'Checklist Clinica & Validazione Ortopedica'}
           </span>
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
-          <span className="text-[7px] font-mono font-bold px-1.5 py-0.5 rounded bg-emerald-50 print:bg-white text-emerald-800 print:text-black border border-emerald-200 print:border-slate-300">
-            {completedCount}/{items.length} OK
+          <span className="text-[6.8px] font-bold px-1.5 py-0.5 rounded bg-sky-50 print:bg-white text-sky-800 print:text-black border border-sky-200 print:border-slate-300">
+            Validazione 2 Livelli
           </span>
           <div className="flex items-center gap-0.5 no-print">
             <button
@@ -1948,56 +2206,95 @@ function ReportChecklistBlock({
         </div>
       </div>
 
-      {/* Lista Criteri con Checkbox crisp anche in stampa A4 */}
-      <div className="space-y-1">
-        {items.map((item) => (
-          <div
-            key={item.id}
-            className="flex items-center justify-between gap-2 py-0.5 border-b border-slate-100 last:border-b-0"
-          >
-            <div
-              role="checkbox"
-              aria-checked={Boolean(item.checked)}
-              onClick={() => onToggleItem(block.id, item.id)}
-              className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer select-none"
-            >
-              <div
-                className={`w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0 transition-colors ${
-                  item.checked
-                    ? 'bg-emerald-600 border-emerald-600 text-white print:bg-emerald-700 print:border-emerald-700'
-                    : 'bg-white border-slate-400 print:border-slate-600'
-                }`}
-              >
-                {item.checked && <Check className="w-2.5 h-2.5 stroke-[3]" />}
-              </div>
-              <input
-                type="text"
-                value={item.text}
-                onClick={(e) => e.stopPropagation()}
-                onChange={(e) => onUpdateItemText(block.id, item.id, e.target.value)}
-                className={`w-full bg-transparent text-[8.5px] font-semibold focus:outline-none focus:border-b focus:border-cyan-500 no-print ${
-                  item.checked ? 'text-slate-900' : 'text-slate-700'
-                }`}
-              />
-              <span
-                className={`hidden print-only-inline text-[8.5px] leading-tight ${
-                  item.checked ? 'font-bold text-slate-900 print:text-black' : 'font-medium text-slate-700 print:text-black'
-                }`}
-              >
-                {item.text}
-              </span>
-            </div>
+      {/* Checklist a 2 Livelli: Validazione Medico-Ortopedica + Monitoraggio Funzionale del Team */}
+      <div className="space-y-1.5 flex-1">
+        {items.map((item) => {
+          const isMedical = item.tier === 'medical';
+          const statusLabel =
+            item.status || (item.checked ? 'Completato' : isMedical ? 'In attesa di visita' : 'In corso');
+          const statusPillClass = item.checked
+            ? 'bg-emerald-50 text-emerald-800 border-emerald-300 print:bg-white print:text-black print:border-slate-400'
+            : isMedical
+            ? 'bg-amber-50 text-amber-800 border-amber-300 print:bg-white print:text-black print:border-slate-400'
+            : 'bg-sky-50 text-sky-800 border-sky-300 print:bg-white print:text-black print:border-slate-400';
 
-            <button
-              type="button"
-              onClick={() => onRemoveItem(block.id, item.id)}
-              title="Elimina voce"
-              className="p-0.5 text-slate-400 hover:text-rose-600 cursor-pointer no-print shrink-0"
+          return (
+            <div
+              key={item.id}
+              className={`rounded-lg border px-2 py-1.5 space-y-0.5 ${
+                isMedical
+                  ? 'bg-amber-50/40 border-amber-200 print:bg-white print:border-slate-300'
+                  : 'bg-sky-50/40 border-sky-200 print:bg-white print:border-slate-300'
+              }`}
             >
-              <Trash2 className="w-3 h-3" />
-            </button>
-          </div>
-        ))}
+              <div className="flex items-center justify-between gap-1.5">
+                <div
+                  role="checkbox"
+                  aria-checked={Boolean(item.checked)}
+                  onClick={() => onToggleItem(block.id, item.id)}
+                  className="flex items-center gap-1.5 min-w-0 flex-1 cursor-pointer select-none"
+                >
+                  <div
+                    className={`w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0 transition-colors ${
+                      item.checked
+                        ? 'bg-emerald-600 border-emerald-600 text-white print:bg-emerald-700 print:border-emerald-700'
+                        : 'bg-white border-slate-400 print:border-slate-600'
+                    }`}
+                  >
+                    {item.checked && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                  </div>
+
+                  {item.tierLabel ? (
+                    <div className="flex items-center gap-1 flex-wrap min-w-0">
+                      <span className="text-[8px] font-black text-slate-900 print:text-black leading-tight">
+                        {item.tierLabel}
+                      </span>
+                      <input
+                        type="text"
+                        value={statusLabel}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) =>
+                          onUpdateItemMeta && onUpdateItemMeta(block.id, item.id, 'status', e.target.value)
+                        }
+                        className={`text-[6.8px] font-extrabold px-1.5 py-0.2 rounded border focus:outline-none w-[95px] no-print ${statusPillClass}`}
+                        title="Stato modificabile"
+                      />
+                      <span
+                        className={`hidden print-only-inline text-[6.8px] font-extrabold px-1 py-0.2 rounded border ${statusPillClass}`}
+                      >
+                        ({statusLabel})
+                      </span>
+                    </div>
+                  ) : null}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => onRemoveItem(block.id, item.id)}
+                  title="Elimina voce"
+                  className="p-0.5 text-slate-400 hover:text-rose-600 cursor-pointer no-print shrink-0"
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
+              </div>
+
+              <div className={item.tierLabel ? 'pl-5' : ''}>
+                <AutoResizeTextarea
+                  minRows={1}
+                  value={item.text}
+                  onChange={(e) => onUpdateItemText(block.id, item.id, e.target.value)}
+                  className="w-full bg-transparent text-[8px] italic text-slate-700 font-medium leading-snug focus:outline-none focus:border-b focus:border-cyan-500 resize-none no-print"
+                />
+                <div
+                  style={{ height: 'auto', overflow: 'visible', whiteSpace: 'pre-wrap', overflowWrap: 'break-word' }}
+                  className="hidden print-only-block text-[8px] italic text-slate-800 print:text-black leading-snug"
+                >
+                  {item.text}
+                </div>
+              </div>
+            </div>
+          );
+        })}
       </div>
 
       {/* Form inline "+ Aggiungi voce" nascosto in stampa */}
@@ -2009,15 +2306,15 @@ function ReportChecklistBlock({
           type="text"
           value={newItemText}
           onChange={(e) => setNewItemText(e.target.value)}
-          placeholder="Nuovo criterio clinico RTS..."
-          className="flex-1 bg-slate-50 border border-slate-300 rounded-md px-2 py-1 text-[8.5px] text-slate-800 focus:border-cyan-500 focus:outline-none"
+          placeholder="Nuovo criterio clinico..."
+          className="flex-1 bg-slate-50 border border-slate-300 rounded-md px-2 py-0.5 text-[8px] text-slate-800 focus:border-cyan-500 focus:outline-none"
         />
         <button
           type="submit"
-          className="px-2 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[8px] font-bold flex items-center gap-1 cursor-pointer shrink-0"
+          className="px-2 py-0.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[7.5px] font-bold flex items-center gap-1 cursor-pointer shrink-0"
         >
           <Plus className="w-2.5 h-2.5" />
-          <span>Aggiungi voce</span>
+          <span>Aggiungi</span>
         </button>
       </form>
     </div>
@@ -2029,6 +2326,7 @@ function ReportWorkloadsBlock({
   index,
   totalBlocks,
   spanClass,
+  operatedSide = 'DX',
   onDragStart,
   onDragOver,
   onDrop,
@@ -2041,6 +2339,8 @@ function ReportWorkloadsBlock({
   onRemoveRow
 }) {
   const rows = Array.isArray(block.rows) ? block.rows : [];
+  const opSide = operatedSide === 'SX' ? 'SX' : 'DX';
+  const healthySide = opSide === 'SX' ? 'DX' : 'SX';
 
   return (
     <div
@@ -2049,7 +2349,7 @@ function ReportWorkloadsBlock({
       onDragOver={(e) => onDragOver && onDragOver(e, index)}
       onDrop={() => onDrop && onDrop(index)}
       style={{ breakInside: 'avoid', pageBreakInside: 'avoid' }}
-      className={`print-report-section break-inside-avoid ${spanClass} p-2.5 print:p-2 bg-white print:bg-white text-slate-900 print:text-black border border-slate-200 print:border-slate-300 rounded-xl space-y-1.5 shadow-2xs print:shadow-none`}
+      className={`print-report-section break-inside-avoid ${spanClass} p-2.5 print:p-2 bg-white print:bg-white text-slate-900 print:text-black border border-slate-200 print:border-slate-300 rounded-xl space-y-1 shadow-2xs print:shadow-none`}
     >
       <div className="flex items-center justify-between border-b border-slate-200 pb-1 gap-2">
         <div className="flex items-center gap-1.5 min-w-0 flex-1">
@@ -2105,74 +2405,183 @@ function ReportWorkloadsBlock({
         </div>
       </div>
 
-      {/* Tabella Editoriale Compatta Carichi di Lavoro */}
+      {/* Tabella Editoriale Compatta Carichi di Lavoro (con differenziazione Arto Operato / Arto Sano sugli esercizi unilaterali) */}
       <div className="overflow-hidden rounded-lg border border-slate-200 print:border-slate-300">
-        <table className="w-full text-left border-collapse text-[8.5px]">
+        <table className="w-full text-left border-collapse text-[8px]">
           <thead>
             <tr className="bg-slate-100 print:bg-slate-100 text-slate-700 print:text-black border-b border-slate-200 print:border-slate-300">
-              <th className="py-1 px-2 font-extrabold uppercase tracking-wider w-[46%]">
+              <th className="py-1 px-2 font-extrabold uppercase tracking-wider w-[36%]">
                 Esercizio
               </th>
-              <th className="py-1 px-2 font-extrabold uppercase tracking-wider w-[24%]">
-                Serie × Reps
+              <th className="py-1 px-2 font-extrabold uppercase tracking-wider w-[32%]">
+                Serie × Reps ({opSide} Op. / {healthySide} Sano)
               </th>
               <th className="py-1 px-2 font-extrabold uppercase tracking-wider">
-                Carico
+                Carico ({opSide} Op. / {healthySide} Sano)
               </th>
               <th className="py-1 px-1 w-6 no-print print:hidden" />
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 print:divide-slate-200">
-            {rows.map((row) => (
-              <tr key={row.id} className="bg-white">
-                <td className="py-1 px-2 font-bold text-slate-900 print:text-black">
-                  <input
-                    type="text"
-                    value={row.exercise || ''}
-                    onChange={(e) => onUpdateRow(block.id, row.id, 'exercise', e.target.value)}
-                    placeholder="Nome esercizio..."
-                    className="w-full bg-transparent text-[8.5px] font-bold text-slate-900 focus:outline-none focus:border-b focus:border-cyan-500 no-print"
-                  />
-                  <span className="hidden print-only-inline font-bold">
-                    {row.exercise || '—'}
-                  </span>
-                </td>
-                <td className="py-1 px-2 font-mono font-semibold text-slate-700 print:text-black">
-                  <input
-                    type="text"
-                    value={row.setsReps || ''}
-                    onChange={(e) => onUpdateRow(block.id, row.id, 'setsReps', e.target.value)}
-                    placeholder="es. 4 × 6 reps"
-                    className="w-full bg-transparent font-mono text-[8.5px] font-semibold text-slate-700 focus:outline-none focus:border-b focus:border-cyan-500 no-print"
-                  />
-                  <span className="hidden print-only-inline font-mono">
-                    {row.setsReps || '—'}
-                  </span>
-                </td>
-                <td className="py-1 px-2 font-mono font-bold text-emerald-800 print:text-black">
-                  <input
-                    type="text"
-                    value={row.load || ''}
-                    onChange={(e) => onUpdateRow(block.id, row.id, 'load', e.target.value)}
-                    placeholder="es. 80 kg / 0.55 m/s"
-                    className="w-full bg-transparent font-mono text-[8.5px] font-bold text-emerald-800 focus:outline-none focus:border-b focus:border-cyan-500 no-print"
-                  />
-                  <span className="hidden print-only-inline font-mono font-bold">
-                    {row.load || '—'}
-                  </span>
-                </td>
-                <td className="py-1 px-1 text-right no-print print:hidden">
-                  <button
-                    type="button"
-                    onClick={() => onRemoveRow(block.id, row.id)}
-                    title="Elimina riga"
-                    className="p-0.5 text-slate-400 hover:text-rose-600 cursor-pointer"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                  </button>
-                </td>
-              </tr>
-            ))}
+            {rows.map((row) => {
+              const isUni = Boolean(row.isUnilateral);
+              const setsOp = row.setsRepsOp ?? '';
+              const setsHealthy = row.setsRepsHealthy ?? '';
+              const loadOp = row.loadOp ?? '';
+              const loadHealthy = row.loadHealthy ?? '';
+
+              return (
+                <tr key={row.id} className="bg-white align-middle">
+                  <td className="py-1 px-2 font-bold text-slate-900 print:text-black">
+                    <div className="flex items-center gap-1">
+                      <input
+                        type="text"
+                        value={row.exercise || ''}
+                        onChange={(e) => onUpdateRow(block.id, row.id, 'exercise', e.target.value)}
+                        placeholder="Nome esercizio..."
+                        className="w-full bg-transparent text-[8px] font-bold text-slate-900 focus:outline-none focus:border-b focus:border-cyan-500 no-print"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => onUpdateRow(block.id, row.id, 'isUnilateral', !isUni)}
+                        title={
+                          isUni
+                            ? 'Modalità Unilaterale (carichi/serie separati DX vs SX) — clicca per Bipodalico'
+                            : 'Modalità Bipodalica — clicca per differenziare Arto Operato vs Sano'
+                        }
+                        className={`px-1 py-0.2 rounded text-[6.5px] font-extrabold border shrink-0 cursor-pointer no-print ${
+                          isUni
+                            ? 'bg-sky-50 text-sky-800 border-sky-300'
+                            : 'bg-slate-100 text-slate-600 border-slate-300'
+                        }`}
+                      >
+                        {isUni ? `${opSide}/${healthySide}` : 'Bip.'}
+                      </button>
+                    </div>
+                    <span className="hidden print-only-inline font-bold">
+                      {row.exercise || '—'}
+                    </span>
+                  </td>
+
+                  <td className="py-1 px-2 font-mono font-semibold text-slate-700 print:text-black">
+                    {isUni ? (
+                      <>
+                        <div className="flex items-center gap-1 no-print">
+                          <span className="text-[6.8px] font-extrabold text-sky-700 shrink-0">
+                            {opSide}:
+                          </span>
+                          <input
+                            type="text"
+                            value={setsOp}
+                            onChange={(e) => onUpdateRow(block.id, row.id, 'setsRepsOp', e.target.value)}
+                            placeholder="4 × 6"
+                            className="w-12 bg-slate-50 border border-slate-200 rounded px-1 text-[7.5px] font-mono text-sky-900 focus:border-sky-500 focus:outline-none"
+                          />
+                          <span className="text-[6.8px] font-extrabold text-slate-500 shrink-0">
+                            {healthySide}:
+                          </span>
+                          <input
+                            type="text"
+                            value={setsHealthy}
+                            onChange={(e) =>
+                              onUpdateRow(block.id, row.id, 'setsRepsHealthy', e.target.value)
+                            }
+                            placeholder="2 × 6"
+                            className="w-12 bg-slate-50 border border-slate-200 rounded px-1 text-[7.5px] font-mono text-slate-700 focus:border-slate-500 focus:outline-none"
+                          />
+                        </div>
+                        <span className="hidden print-only-inline font-mono text-[7.8px]">
+                          <strong className="text-sky-800 print:text-black">
+                            {setsOp || '—'} ({opSide} Op.)
+                          </strong>
+                          {' / '}
+                          <span>
+                            {setsHealthy || '—'} ({healthySide})
+                          </span>
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <input
+                          type="text"
+                          value={row.setsReps || ''}
+                          onChange={(e) => onUpdateRow(block.id, row.id, 'setsReps', e.target.value)}
+                          placeholder="es. 4 × 6 reps"
+                          className="w-full bg-transparent font-mono text-[8px] font-semibold text-slate-700 focus:outline-none focus:border-b focus:border-cyan-500 no-print"
+                        />
+                        <span className="hidden print-only-inline font-mono">
+                          {row.setsReps || '—'}
+                        </span>
+                      </>
+                    )}
+                  </td>
+
+                  <td className="py-1 px-2 font-mono font-bold text-slate-800 print:text-black">
+                    {isUni ? (
+                      <>
+                        <div className="flex items-center gap-1 no-print">
+                          <span className="text-[6.8px] font-extrabold text-sky-700 shrink-0">
+                            {opSide}:
+                          </span>
+                          <input
+                            type="text"
+                            value={loadOp}
+                            onChange={(e) => onUpdateRow(block.id, row.id, 'loadOp', e.target.value)}
+                            placeholder="35 kg"
+                            className="w-14 bg-slate-50 border border-slate-200 rounded px-1 text-[7.5px] font-mono font-bold text-sky-900 focus:border-sky-500 focus:outline-none"
+                          />
+                          <span className="text-[6.8px] font-extrabold text-slate-500 shrink-0">
+                            {healthySide}:
+                          </span>
+                          <input
+                            type="text"
+                            value={loadHealthy}
+                            onChange={(e) =>
+                              onUpdateRow(block.id, row.id, 'loadHealthy', e.target.value)
+                            }
+                            placeholder="45 kg"
+                            className="w-14 bg-slate-50 border border-slate-200 rounded px-1 text-[7.5px] font-mono text-slate-700 focus:border-slate-500 focus:outline-none"
+                          />
+                        </div>
+                        <span className="hidden print-only-inline font-mono font-bold text-[7.8px]">
+                          <strong className="text-sky-800 print:text-black">
+                            {loadOp || '—'} ({opSide})
+                          </strong>
+                          {' / '}
+                          <span>
+                            {loadHealthy || '—'} ({healthySide})
+                          </span>
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <input
+                          type="text"
+                          value={row.load || ''}
+                          onChange={(e) => onUpdateRow(block.id, row.id, 'load', e.target.value)}
+                          placeholder="es. 80 kg / 0.55 m/s"
+                          className="w-full bg-transparent font-mono text-[8px] font-bold text-emerald-800 focus:outline-none focus:border-b focus:border-cyan-500 no-print"
+                        />
+                        <span className="hidden print-only-inline font-mono font-bold">
+                          {row.load || '—'}
+                        </span>
+                      </>
+                    )}
+                  </td>
+
+                  <td className="py-1 px-1 text-right no-print print:hidden">
+                    <button
+                      type="button"
+                      onClick={() => onRemoveRow(block.id, row.id)}
+                      title="Elimina riga"
+                      className="p-0.5 text-slate-400 hover:text-rose-600 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -2181,7 +2590,7 @@ function ReportWorkloadsBlock({
         <button
           type="button"
           onClick={() => onAddRow(block.id)}
-          className="px-2 py-1 rounded-md bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-[8px] font-bold inline-flex items-center gap-1 cursor-pointer"
+          className="px-2 py-0.5 rounded-md bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-[7.5px] font-bold inline-flex items-center gap-1 cursor-pointer"
         >
           <Plus className="w-2.5 h-2.5" />
           <span>Aggiungi esercizio</span>
@@ -2223,8 +2632,17 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
 
   // Stato IKDC & Citazioni Scientifiche Modificabili
   const [ikdcScore, setIkdcScore] = useState('');
-  const [showCitations, setShowCitations] = useState(true);
+  const [showCitations, setShowCitations] = useState(false);
   const [isBiblioModalOpen, setIsBiblioModalOpen] = useState(false);
+
+  // Stato metadati clinici editabili nell'intestazione A4 (Peso, Tipo Innesto, Data Intervento, Ginocchio Operato)
+  const [headerMeta, setHeaderMeta] = useState({
+    pesoKg: '75',
+    tipoInnesto: 'STG - Semitendinoso/Gracile',
+    dataIntervento: '',
+    latoLesione: 'Dx',
+    sport: ''
+  });
 
   // Mappa delle Citazioni e Rationale personalizzabili dall'utente (persistita in localStorage)
   const [citationsMap, setCitationsMap] = useState(() => {
@@ -2261,20 +2679,60 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
     activePatients.find((p) => String(p.id) === String(selectedPatientId)) ||
     (patient?.nome ? patient : activePatients[0]);
 
-  // Carica la struttura ordinata dei blocchi del paziente (o inizializza con le note del paziente)
+  // Inizializza e carica da localStorage i metadati clinici dell'intestazione paziente
   useEffect(() => {
     if (!activePatientObj?.id) return;
-    const blocksKey = `acl_report_blocks_v3_${activePatientObj.id}`;
+    const metaKey = `acl_report_header_meta_v1_${activePatientObj.id}`;
+    const defaultMeta = {
+      pesoKg: String(parseNum(activePatientObj?.peso_kg ?? activePatientObj?.peso) || 75),
+      tipoInnesto: activePatientObj?.tipo_innesto || 'STG - Semitendinoso/Gracile',
+      dataIntervento: activePatientObj?.data_intervento || '',
+      latoLesione: activePatientObj?.lato_lesione || activePatientObj?.injured_side || 'Dx',
+      sport: activePatientObj?.sport || ''
+    };
+    try {
+      const saved = localStorage.getItem(metaKey);
+      if (saved) {
+        setHeaderMeta({ ...defaultMeta, ...JSON.parse(saved) });
+        return;
+      }
+    } catch (e) {
+      console.warn(e);
+    }
+    setHeaderMeta(defaultMeta);
+  }, [activePatientObj?.id]);
+
+  const updateHeaderMetaField = (field, value) => {
+    setHeaderMeta((prev) => {
+      const next = { ...prev, [field]: value };
+      if (activePatientObj?.id) {
+        try {
+          localStorage.setItem(
+            `acl_report_header_meta_v1_${activePatientObj.id}`,
+            JSON.stringify(next)
+          );
+        } catch (e) {
+          console.warn(e);
+        }
+      }
+      return next;
+    });
+  };
+
+  // Carica la struttura ordinata dei blocchi del paziente (template v4 A4 1-pagina)
+  useEffect(() => {
+    if (!activePatientObj?.id) return;
+    const blocksKeyV4 = `acl_report_blocks_v4_${activePatientObj.id}`;
     const legacyNoteKey = `acl_report_notes_${activePatientObj.id}`;
     const fallbackNote =
       localStorage.getItem(legacyNoteKey) ?? activePatientObj.note_operative ?? '';
+    const opSide = resolveOperatedSideCode(activePatientObj);
 
     try {
-      const savedBlocks = localStorage.getItem(blocksKey);
+      const savedBlocks = localStorage.getItem(blocksKeyV4);
       if (savedBlocks) {
         const parsed = JSON.parse(savedBlocks);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          // Migra e ricollega le schede metriche alla gerarchia Multi-Metrica (1-3 metriche per card)
           const hydrated = parsed.map((b) => {
             if (b.type === 'metric') {
               const matchDefault = DEFAULT_REPORT_CARDS.find((d) => d.id === b.id);
@@ -2327,7 +2785,7 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
       console.warn('Errore caricamento blocchi report:', e);
     }
 
-    setReportBlocks(buildDefaultReportBlocks(fallbackNote));
+    setReportBlocks(buildDefaultReportBlocks(fallbackNote, opSide));
   }, [activePatientObj?.id]);
 
   // Salva automaticamente l'ordine e il contenuto dei blocchi in localStorage a ogni modifica
@@ -2336,7 +2794,7 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
     if (activePatientObj?.id) {
       try {
         localStorage.setItem(
-          `acl_report_blocks_v3_${activePatientObj.id}`,
+          `acl_report_blocks_v4_${activePatientObj.id}`,
           JSON.stringify(nextBlocks)
         );
         const finalCommentBlock = nextBlocks.find((b) => b.type === 'final_comment');
@@ -2401,7 +2859,7 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
     };
   }, [activePatientObj?.id, activePatientObj?.tests]);
 
-  // Salva il Commento Finale e le Note sul profilo paziente in Supabase
+  // Salva il Commento Finale e i dati clinici (Innesto, Data Intervento, Lato) su Supabase
   const handleSaveNotesToSupabase = async () => {
     if (!activePatientObj?.id) return;
     setIsSavingNotes(true);
@@ -2410,13 +2868,21 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
       const noteTextToSave = finalBlock?.content || '';
       localStorage.setItem(`acl_report_notes_${activePatientObj.id}`, noteTextToSave);
       localStorage.setItem(
-        `acl_report_blocks_v3_${activePatientObj.id}`,
+        `acl_report_blocks_v4_${activePatientObj.id}`,
         JSON.stringify(reportBlocks)
       );
+      localStorage.setItem(
+        `acl_report_header_meta_v1_${activePatientObj.id}`,
+        JSON.stringify(headerMeta)
+      );
       if (isSupabaseConfigured && supabase) {
+        const dbPatch = { note_operative: noteTextToSave };
+        if (headerMeta.tipoInnesto) dbPatch.tipo_innesto = headerMeta.tipoInnesto;
+        if (headerMeta.dataIntervento) dbPatch.data_intervento = headerMeta.dataIntervento;
+        if (headerMeta.latoLesione) dbPatch.lato_lesione = headerMeta.latoLesione;
         await supabase
           .from('pazienti')
-          .update({ note_operative: noteTextToSave })
+          .update(dbPatch)
           .eq('id', activePatientObj.id);
       }
       setNotesSavedToast(true);
@@ -2470,7 +2936,13 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
     };
   }, [isOpen]);
 
-  const bodyMassKg = parseNum(activePatientObj?.peso_kg ?? activePatientObj?.peso) || 75;
+  const bodyMassKg =
+    parseNum(headerMeta.pesoKg) ||
+    parseNum(activePatientObj?.peso_kg ?? activePatientObj?.peso) ||
+    75;
+  const operatedSide = resolveOperatedSideCode(
+    headerMeta.latoLesione || activePatientObj?.lato_lesione || activePatientObj?.injured_side
+  );
 
   // Mappa disponibilità dati reali per ciascuna categoria di Test (Step 1)
   const testAvailabilityMap = useMemo(() => {
@@ -2528,22 +3000,27 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
   const formatDate = (dStr) => {
     if (!dStr) return 'N/D';
     if (dStr.includes('-')) {
-      const parts = dStr.split('-');
+      const parts = dStr.slice(0, 10).split('-');
       if (parts.length === 3) return `${parts[2]}/${parts[1]}/${parts[0]}`;
     }
     return dStr;
   };
 
   const formatKnee = (kneeStr) => {
-    if (!kneeStr) return 'Destro (Dx)';
-    const lower = kneeStr.toLowerCase();
-    if (lower.includes('sx') || lower.includes('sinistr')) return 'Sinistro (Sx)';
-    if (lower.includes('dx') || lower.includes('destr')) return 'Destro (Dx)';
-    return kneeStr;
+    const code = resolveOperatedSideCode(kneeStr);
+    return code === 'SX' ? 'Sinistro (SX)' : 'Destro (DX)';
   };
 
-  const operatedKnee = formatKnee(activePatientObj?.lato_lesione);
-  const dataIntervento = formatDate(activePatientObj?.data_intervento);
+  const operatedKnee = formatKnee(headerMeta.latoLesione || activePatientObj?.lato_lesione);
+  const rawSurgeryDate = headerMeta.dataIntervento || activePatientObj?.data_intervento || '';
+  const dataInterventoFormatted = formatDate(rawSurgeryDate);
+  const postOpMonthsLabel = computePostOpMonthsLabel(
+    rawSurgeryDate,
+    selectedTest?.data_valutazione || selectedTest?.date
+  );
+  const displayTipoInnesto =
+    headerMeta.tipoInnesto || activePatientObj?.tipo_innesto || 'STG - Semitendinoso/Gracile';
+  const displaySport = headerMeta.sport || activePatientObj?.sport || 'N/D';
 
   // ==========================================================================
   // FUNZIONI DI GESTIONE E ORDINAMENTO LIBERO DEI BLOCCHI DEL REPORT
@@ -2704,7 +3181,7 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
       type: 'final_comment',
       title: 'Commento Finale & Conclusioni del Team',
       subtitle: 'Valutazione Funzionale & Indicazioni Operative',
-      content: activePatientObj?.note_operative || '',
+      content: activePatientObj?.note_operative || DEFAULT_FINAL_COMMENT_TEXT,
       colSpan: 2
     };
     const next = [...reportBlocks];
@@ -2717,38 +3194,17 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
     persistBlocks(next);
   };
 
-  // Aggiunge un blocco Checklist Clinica Return-to-Sport ordinabile e interattivo
+  // Aggiunge un blocco Checklist Clinica a 2 Livelli ordinabile e interattivo
   const handleAddChecklistBlock = () => {
     const newChecklist = {
       id: `checklist-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       type: 'checklist',
-      title: 'Checklist Clinica — Criteri Return to Sport',
-      items: [
-        {
-          id: `chk-${Date.now()}-1`,
-          text: 'Corsa continua a 15 km/h senza dolore né gonfiore/versamento',
-          checked: false
-        },
-        {
-          id: `chk-${Date.now()}-2`,
-          text: 'Decelerazioni e cambi di direzione (COD) a 90°/180° controllati',
-          checked: false
-        },
-        {
-          id: `chk-${Date.now()}-3`,
-          text: 'Assenza di apprensione nei balzi reattivi monopodalici',
-          checked: false
-        },
-        {
-          id: `chk-${Date.now()}-4`,
-          text: "Rientro completo all'allenamento con il gruppo senza restrizioni",
-          checked: false
-        }
-      ],
-      colSpan: 2
+      title: 'Checklist Clinica & Validazione Ortopedica',
+      items: createDefaultClinicalChecklistItems(),
+      colSpan: 1
     };
     const next = [...reportBlocks];
-    const finalIdx = next.findIndex((b) => b.type === 'final_comment' || b.type === 'bibliography');
+    const finalIdx = next.findIndex((b) => b.type === 'workloads' || b.type === 'final_comment' || b.type === 'bibliography');
     if (finalIdx >= 0) {
       next.splice(finalIdx, 0, newChecklist);
     } else {
@@ -2763,26 +3219,7 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
       id: `workloads-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       type: 'workloads',
       title: 'Carichi di Lavoro — Strength & Conditioning',
-      rows: [
-        {
-          id: `wl-${Date.now()}-1`,
-          exercise: 'Back Squat / Trap Bar Deadlift',
-          setsReps: '4 × 6 reps',
-          load: '80% 1RM / 0.55 m/s'
-        },
-        {
-          id: `wl-${Date.now()}-2`,
-          exercise: 'Nordic Hamstring / Leg Curl',
-          setsReps: '3 × 8 reps',
-          load: 'Eccentrica controllata 3"'
-        },
-        {
-          id: `wl-${Date.now()}-3`,
-          exercise: 'Single Leg Press / Split Squat',
-          setsReps: '3 × 8 / lato',
-          load: '75% BW'
-        }
-      ],
+      rows: createDefaultWorkloadRows(operatedSide),
       colSpan: 2
     };
     const next = [...reportBlocks];
@@ -2801,9 +3238,17 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
         b.id === blockId
           ? {
               ...b,
-              items: (b.items || []).map((it) =>
-                it.id === itemId ? { ...it, checked: !it.checked } : it
-              )
+              items: (b.items || []).map((it) => {
+                if (it.id !== itemId) return it;
+                const nextChecked = !it.checked;
+                let nextStatus = it.status;
+                if (it.tier === 'medical') {
+                  nextStatus = nextChecked ? 'Nulla osta concesso' : 'In attesa di visita';
+                } else if (it.tier === 'team') {
+                  nextStatus = nextChecked ? 'In corso ✓' : 'Da verificare';
+                }
+                return { ...it, checked: nextChecked, status: nextStatus };
+              })
             }
           : b
       )
@@ -2823,6 +3268,19 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
     );
   };
 
+  const handleUpdateChecklistItemMeta = (blockId, itemId, field, value) => {
+    persistBlocks(
+      reportBlocks.map((b) =>
+        b.id === blockId
+          ? {
+              ...b,
+              items: (b.items || []).map((it) => (it.id === itemId ? { ...it, [field]: value } : it))
+            }
+          : b
+      )
+    );
+  };
+
   const handleAddChecklistItem = (blockId, text) => {
     const trimmed = String(text || '').trim();
     if (!trimmed) return;
@@ -2833,7 +3291,13 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
               ...b,
               items: [
                 ...(b.items || []),
-                { id: `chk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, text: trimmed, checked: false }
+                {
+                  id: `chk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                  tierLabel: 'Criterio Clinico Aggiuntivo',
+                  status: 'In corso',
+                  text: trimmed,
+                  checked: false
+                }
               ]
             }
           : b
@@ -2875,6 +3339,11 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
                 {
                   id: `wl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
                   exercise: '',
+                  isUnilateral: true,
+                  setsRepsOp: '',
+                  loadOp: '',
+                  setsRepsHealthy: '',
+                  loadHealthy: '',
                   setsReps: '',
                   load: ''
                 }
@@ -2959,7 +3428,10 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
   };
 
   const handleResetBlocks = () => {
-    const defaultList = buildDefaultReportBlocks(activePatientObj?.note_operative || '');
+    const defaultList = buildDefaultReportBlocks(
+      activePatientObj?.note_operative || DEFAULT_FINAL_COMMENT_TEXT,
+      operatedSide
+    );
     persistBlocks(defaultList);
   };
 
@@ -3354,11 +3826,11 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
                                     onClick={() => handleCardLimbModeChange(block.id, opt.id)}
                                     className={`py-1 px-1.5 rounded text-[9px] font-bold transition-colors cursor-pointer ${
                                       activeLimb === opt.id
-                                        ? opt.id === 'SX'
-                                          ? 'bg-blue-600 text-white'
-                                          : opt.id === 'DX'
-                                          ? 'bg-red-600 text-white'
-                                          : 'bg-cyan-600 text-white'
+                                        ? opt.id === 'BOTH'
+                                          ? 'bg-cyan-600 text-white'
+                                          : opt.id === operatedSide
+                                          ? 'bg-sky-600 text-white'
+                                          : 'bg-slate-600 text-white'
                                         : 'text-slate-400 hover:text-white'
                                     }`}
                                   >
@@ -3371,10 +3843,10 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
                         );
                       })()}
 
-                      {/* Se è una Nota Libera o il Commento Finale: textarea diretta */}
+                      {/* Se è una Nota Libera o il Commento Finale: textarea espandibile */}
                       {(isNote || isFinal) && (
-                        <textarea
-                          rows={isFinal ? 3 : 2}
+                        <AutoResizeTextarea
+                          minRows={isFinal ? 3 : 2}
                           value={block.content || ''}
                           onChange={(e) => handleUpdateBlockField(block.id, 'content', e.target.value)}
                           placeholder={
@@ -3382,14 +3854,13 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
                               ? 'Scrivi il commento finale / conclusioni cliniche del Team...'
                               : 'Scrivi il contenuto di questa nota...'
                           }
-                          className="w-full bg-slate-950 text-white border border-slate-700 rounded-lg p-2 text-[11px] leading-snug focus:border-cyan-500 focus:outline-none resize-y"
+                          className="w-full bg-slate-950 text-white border border-slate-700 rounded-lg p-2 text-[11px] leading-snug focus:border-cyan-500 focus:outline-none resize-none"
                         />
                       )}
 
                       {isChecklist && (
-                        <div className="text-[10px] text-emerald-300 font-mono">
-                          Checklist Clinica RTS ({(block.items || []).filter((i) => i.checked).length}/
-                          {(block.items || []).length} completate) — Modificabile direttamente sul foglio A4
+                        <div className="text-[10px] text-sky-300 font-mono">
+                          Checklist Clinica ({(block.items || []).length} livelli) — Modificabile sul foglio A4
                         </div>
                       )}
 
@@ -3410,7 +3881,7 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
               </div>
             </div>
 
-            {/* 4. OPZIONI IKDC & LIBRERIA FONTI / RATIONALE */}
+            {/* 4. OPZIONI IKDC & NOTE BIBLIOGRAFICHE OPZIONALI */}
             <div className="bg-slate-950 p-3.5 rounded-xl border border-slate-800 space-y-2.5">
               <label className="flex items-center justify-between cursor-pointer">
                 <span className="font-bold text-slate-200 flex items-center gap-1.5">
@@ -3427,21 +3898,8 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
 
               <div className="flex items-center justify-between pt-2 border-t border-slate-800">
                 <label className="flex items-center gap-1.5 cursor-pointer">
-                  <BookOpen className="w-3.5 h-3.5 text-cyan-400" />
-                  <span className="font-bold text-slate-200">Mostra Box Scientific Reference:</span>
-                </label>
-                <input
-                  type="checkbox"
-                  checked={showCitations}
-                  onChange={(e) => setShowCitations(e.target.checked)}
-                  className="w-4 h-4 accent-cyan-500 rounded cursor-pointer"
-                />
-              </div>
-
-              <div className="flex items-center justify-between pt-2 border-t border-slate-800">
-                <label className="flex items-center gap-1.5 cursor-pointer">
                   <BookOpen className="w-3.5 h-3.5 text-teal-400" />
-                  <span className="font-bold text-slate-200">Includi Note Bibliografiche Finali:</span>
+                  <span className="font-bold text-slate-200">Includi Note Bibliografiche Finali (pag. extra):</span>
                 </label>
                 <input
                   type="checkbox"
@@ -3450,15 +3908,6 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
                   className="w-4 h-4 accent-cyan-500 rounded cursor-pointer"
                 />
               </div>
-
-              <button
-                type="button"
-                onClick={() => setIsBiblioModalOpen(true)}
-                className="w-full py-2 mt-1 bg-slate-900 hover:bg-slate-800 text-cyan-400 border border-cyan-500/30 font-extrabold rounded-xl text-xs flex items-center justify-center gap-2 transition-all cursor-pointer"
-              >
-                <Edit3 className="w-3.5 h-3.5" />
-                <span>Personalizza Libreria Fonti & Rationale</span>
-              </button>
             </div>
 
             {/* BUTTON STAMPA */}
@@ -3472,9 +3921,9 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
           </div>
 
           {/* PANNELLO DI DESTRA: ANTEPRIMA REPORT A4 VALD / FORCEDECKS DASHBOARD */}
-          <div className="print-preview-pane lg:col-span-8 bg-[#faf9f6] p-4 sm:p-8 overflow-y-auto flex justify-center items-start print:bg-white print:text-black print:shadow-none print:p-0 print:m-0 print:border-0 print:block print:overflow-visible">
+          <div className="print-preview-pane lg:col-span-8 bg-[#faf9f6] p-4 sm:p-6 overflow-y-auto flex justify-center items-start print:bg-white print:text-black print:shadow-none print:p-0 print:m-0 print:border-0 print:block print:overflow-visible">
             
-            {/* CANVAS A4 (Target unico isolato di stampa per @media print) */}
+            {/* CANVAS A4 (Target unico isolato di stampa su 1 singola facciata A4) */}
             <div
               id="report-a4-container"
               style={{
@@ -3483,37 +3932,125 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
                 WebkitPrintColorAdjust: 'exact',
                 printColorAdjust: 'exact'
               }}
-              className="print-report-container printable-report w-full max-w-[820px] bg-white text-slate-900 p-4 sm:p-5 rounded-2xl shadow-lg border border-stone-200 print:bg-white print:text-black print:shadow-none print:border-0 print:rounded-none print:p-0 print:m-0 print:w-full print:max-w-none text-[10px] leading-tight space-y-2.5 print:space-y-2 font-sans"
+              className="print-report-container printable-report w-full max-w-[820px] bg-white text-slate-900 p-4 rounded-2xl shadow-lg border border-stone-200 print:bg-white print:text-black print:shadow-none print:border-0 print:rounded-none print:p-0 print:m-0 print:w-full print:max-w-none text-[10px] leading-tight space-y-2 print:space-y-1.5 font-sans"
             >
-              {/* HEADER REPORT INTEGRATO CON SCHEDA PAZIENTE (Compatto per risparmiare spazio verticale su A4) */}
+              {/* HEADER REPORT INTEGRATO SU 2 RIGHE PULITE (NOME + DATI CHIRURGICO-CLINICI EDITABILI) */}
               <div
                 style={{ breakInside: 'avoid', pageBreakInside: 'avoid' }}
-                className="print-report-section break-inside-avoid flex items-center justify-between pb-2 border-b border-slate-200 print:bg-white print:text-black print:shadow-none"
+                className="print-report-section break-inside-avoid pb-1.5 border-b border-slate-200 print:bg-white print:text-black print:shadow-none space-y-1"
               >
-                <div className="flex items-center gap-2.5">
-                  <LogoN className="w-8 h-8 print:w-7 print:h-7 rounded-lg shrink-0 border border-slate-200 shadow-2xs print:shadow-none" />
-
-                  <div>
-                    <h1 className="text-sm font-black text-slate-900 print:text-black tracking-tight leading-none uppercase">
+                {/* RIGA 1: LOGO + NOME ATLETA + BADGE TEAM */}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <LogoN className="w-7 h-7 print:w-6 print:h-6 rounded-lg shrink-0 border border-slate-200 shadow-2xs print:shadow-none" />
+                    <h1 className="text-[13px] font-black text-slate-900 print:text-black tracking-tight leading-none uppercase">
                       {formattedPatientName}
                     </h1>
-                    <p className="text-[9px] font-bold text-slate-600 print:text-black tracking-wide mt-0.5 leading-tight">
-                      Chirurgia: <strong>{dataIntervento}</strong> • Ginocchio Operato:{' '}
-                      <strong className="text-emerald-800 print:text-black font-extrabold">{operatedKnee}</strong> • Sport:{' '}
-                      <strong>{activePatientObj?.sport || 'N/D'}</strong>
-                    </p>
                   </div>
+
+                  <span className="inline-flex items-center px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-[8px] font-extrabold uppercase tracking-wider text-slate-700 print:bg-white print:border-slate-300 print:text-black shrink-0">
+                    Team Riabilitativo & Performance
+                  </span>
                 </div>
 
-                <div className="text-right shrink-0">
-                  <span className="inline-flex items-center px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-[8.5px] font-extrabold uppercase tracking-wider text-slate-700 print:bg-white print:border-slate-300 print:text-black">
-                    Team Riabilitativo & Performance
+                {/* RIGA 2: GINOCCHIO OPERATO + SPORT + PESO + TIPO INNESTO + DATA INTERVENTO */}
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[8.5px] font-semibold text-slate-600 print:text-black leading-tight pl-9 print:pl-8">
+                  <span className="inline-flex items-center gap-1">
+                    <span>Ginocchio Operato:</span>
+                    <select
+                      value={operatedSide}
+                      onChange={(e) => updateHeaderMetaField('latoLesione', e.target.value)}
+                      className="bg-sky-50 border border-sky-200 rounded px-1 py-0 text-[8.5px] font-black text-sky-700 focus:outline-none cursor-pointer no-print"
+                    >
+                      <option value="DX">DX</option>
+                      <option value="SX">SX</option>
+                    </select>
+                    <strong className="hidden print-only-inline text-sky-800 print:text-black font-black">
+                      {operatedKnee}
+                    </strong>
+                  </span>
+
+                  <span className="text-slate-300">•</span>
+
+                  <span className="inline-flex items-center gap-1">
+                    <span>Sport:</span>
+                    <input
+                      type="text"
+                      value={headerMeta.sport}
+                      onChange={(e) => updateHeaderMetaField('sport', e.target.value)}
+                      placeholder={activePatientObj?.sport || 'Sport'}
+                      className="w-20 bg-transparent border-b border-dashed border-slate-300 focus:border-cyan-600 focus:outline-none font-bold text-slate-900 text-[8.5px] no-print"
+                    />
+                    <strong className="hidden print-only-inline text-slate-900 print:text-black">
+                      {displaySport}
+                    </strong>
+                  </span>
+
+                  <span className="text-slate-300">•</span>
+
+                  <span className="inline-flex items-center gap-1">
+                    <span>Peso:</span>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="30"
+                      max="160"
+                      value={headerMeta.pesoKg}
+                      onChange={(e) => updateHeaderMetaField('pesoKg', e.target.value)}
+                      className="w-10 bg-transparent border-b border-dashed border-slate-300 focus:border-cyan-600 focus:outline-none font-mono font-bold text-slate-900 text-center text-[8.5px] no-print"
+                    />
+                    <span className="no-print font-bold text-slate-700">kg</span>
+                    <strong className="hidden print-only-inline font-mono text-slate-900 print:text-black">
+                      {bodyMassKg} kg
+                    </strong>
+                  </span>
+
+                  <span className="text-slate-300">•</span>
+
+                  <span className="inline-flex items-center gap-1">
+                    <span>Innesto:</span>
+                    <input
+                      type="text"
+                      list="graft-type-suggestions"
+                      value={headerMeta.tipoInnesto}
+                      onChange={(e) => updateHeaderMetaField('tipoInnesto', e.target.value)}
+                      placeholder="STG / BPTB / Quadricipitale..."
+                      className="w-40 bg-transparent border-b border-dashed border-slate-300 focus:border-cyan-600 focus:outline-none font-bold text-slate-900 text-[8.5px] no-print"
+                    />
+                    <datalist id="graft-type-suggestions">
+                      {GRAFT_TYPE_SUGGESTIONS.map((opt) => (
+                        <option key={opt} value={opt} />
+                      ))}
+                    </datalist>
+                    <strong className="hidden print-only-inline text-slate-900 print:text-black">
+                      {displayTipoInnesto}
+                    </strong>
+                  </span>
+
+                  <span className="text-slate-300">•</span>
+
+                  <span className="inline-flex items-center gap-1">
+                    <span>Intervento:</span>
+                    <input
+                      type="date"
+                      value={rawSurgeryDate ? String(rawSurgeryDate).slice(0, 10) : ''}
+                      onChange={(e) => updateHeaderMetaField('dataIntervento', e.target.value)}
+                      className="bg-transparent border-b border-dashed border-slate-300 focus:border-cyan-600 focus:outline-none font-mono font-bold text-slate-900 text-[8px] no-print"
+                    />
+                    <strong className="hidden print-only-inline font-mono text-slate-900 print:text-black">
+                      {dataInterventoFormatted}
+                    </strong>
+                    {postOpMonthsLabel && (
+                      <span className="text-[7.8px] font-bold text-sky-800 print:text-black bg-sky-50 print:bg-white border border-sky-200 print:border-slate-300 px-1 rounded">
+                        {postOpMonthsLabel}
+                      </span>
+                    )}
                   </span>
                 </div>
               </div>
 
-              {/* GRIGLIA UNIFICATA E ORDINABILE DI TUTTI I BLOCCHI DEL REPORT (Gap generoso gap-6 / print:gap-5, 4 righe esatte per foglio A4) */}
-              <div className="print-cards-grid grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-6 print:gap-5 pt-0.5">
+              {/* GRIGLIA UNIFICATA E ORDINABILE DI TUTTI I BLOCCHI DEL REPORT (Fit compatto 1 pagina A4) */}
+              <div className="print-cards-grid grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-3.5 print:gap-2.5 pt-0.5">
                 {reportBlocks.map((block, index) => {
                   const spanClass =
                     block.colSpan === 2
@@ -3531,7 +4068,7 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
                         onDragOver={handleDragOver}
                         onDrop={() => handleDrop(index)}
                         style={{ breakInside: 'avoid', pageBreakInside: 'avoid' }}
-                        className={`print-report-section break-inside-avoid ${spanClass} py-1.5 px-3.5 print:py-1.5 print:px-3 bg-emerald-50/70 print:bg-white text-slate-900 print:text-black rounded-xl shadow-xs print:shadow-none border border-emerald-300 print:border-slate-300 flex items-center justify-between`}
+                        className={`print-report-section break-inside-avoid ${spanClass} py-1 px-3 print:py-1 print:px-2.5 bg-emerald-50/70 print:bg-white text-slate-900 print:text-black rounded-xl shadow-xs print:shadow-none border border-emerald-300 print:border-slate-300 flex items-center justify-between`}
                       >
                         <div className="flex items-center gap-1.5">
                           <GripVertical className="w-3.5 h-3.5 text-slate-400 cursor-grab no-print" />
@@ -3540,7 +4077,7 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
                           </span>
                         </div>
                         <div className="flex items-center gap-2">
-                          <strong className="text-[10px] font-black font-mono bg-white print:bg-white text-emerald-900 print:text-black border border-emerald-300 print:border-slate-300 px-2.5 py-0.5 rounded-lg">
+                          <strong className="text-[9.5px] font-black font-mono bg-white print:bg-white text-emerald-900 print:text-black border border-emerald-300 print:border-slate-300 px-2 py-0.5 rounded-lg">
                             IKDC SCORE: {ikdcScore}/100
                           </strong>
                           <div className="flex items-center gap-0.5 no-print">
@@ -3595,10 +4132,8 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
                         tests={supabaseTests}
                         selectedTest={selectedTest}
                         bodyMassKg={bodyMassKg}
+                        operatedSide={operatedSide}
                         testAvailabilityMap={testAvailabilityMap}
-                        showCitations={showCitations}
-                        citationsMap={citationsMap}
-                        onUpdateCitation={handleUpdateCitation}
                         onChangeTestType={handleCardTestTypeChange}
                         onToggleParam={handleToggleCardParam}
                         onChangeLimbMode={handleCardLimbModeChange}
@@ -3614,7 +4149,7 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
                     );
                   }
 
-                  // 3. BLOCCO NOTA LIBERA POSIZIONABILE OVUNQUE O COMMENTO FINALE (ORDINABILE & SENZA MIN-H)
+                  // 3. BLOCCO NOTA LIBERA POSIZIONABILE OVUNQUE O COMMENTO FINALE (AUTO-ESPANDIBILE, NO TAGLI, NO SCROLL)
                   if (block.type === 'note' || block.type === 'final_comment') {
                     const isFinal = block.type === 'final_comment';
                     return (
@@ -3624,7 +4159,7 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
                         onDragStart={() => handleDragStart(index)}
                         onDragOver={handleDragOver}
                         onDrop={() => handleDrop(index)}
-                        style={{ breakInside: 'avoid', pageBreakInside: 'avoid' }}
+                        style={{ breakInside: 'avoid', pageBreakInside: 'avoid', height: 'auto', overflow: 'visible' }}
                         className={`print-report-section break-inside-avoid ${spanClass} p-2.5 print:p-2 print:bg-white print:text-black print:shadow-none ${
                           isFinal
                             ? 'bg-slate-50/70 border border-slate-300'
@@ -3717,9 +4252,9 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
                           </div>
                         </div>
 
-                        {/* Textarea modificabile direttamente sull'anteprima A4 */}
-                        <textarea
-                          rows={isFinal ? 2 : 1}
+                        {/* Textarea auto-espandibile su schermo (nessun taglio, nessuna scrollbar) */}
+                        <AutoResizeTextarea
+                          minRows={isFinal ? 2 : 1}
                           value={block.content || ''}
                           onChange={(e) =>
                             handleUpdateBlockField(block.id, 'content', e.target.value)
@@ -3729,11 +4264,20 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
                               ? 'Digita qui il commento finale del Team, le conclusioni cliniche o le indicazioni per il ritorno in campo...'
                               : 'Digita qui la tua nota personalizzata (puoi spostare questo box ovunque nel report con le frecce ↑↓)...'
                           }
-                          className="w-full bg-transparent text-slate-800 text-[9px] font-medium leading-tight focus:outline-none resize-y no-print"
+                          className="w-full bg-transparent text-slate-800 text-[8.5px] font-medium leading-snug focus:outline-none resize-none no-print"
                         />
 
-                        {/* Testo formattato per la stampa A4 (senza min-h forzato) */}
-                        <div className="hidden print-only-block text-slate-800 print:text-black text-[9px] font-medium leading-tight whitespace-pre-wrap">
+                        {/* Div fluido per stampa A4: height auto, overflow visible, 100% di ogni paragrafo visibile */}
+                        <div
+                          style={{
+                            height: 'auto',
+                            maxHeight: 'none',
+                            overflow: 'visible',
+                            whiteSpace: 'pre-wrap',
+                            overflowWrap: 'break-word'
+                          }}
+                          className="hidden print-only-block text-slate-800 print:text-black text-[8.5px] font-medium leading-snug"
+                        >
                           {block.content && block.content.trim().length > 0
                             ? block.content
                             : '—'}
@@ -3742,8 +4286,8 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
                     );
                   }
 
-                  // 4. BLOCCO FOOTER BIBLIOGRAFICO A4 (COMPATTO & ORDINABILE)
-                  if (block.type === 'bibliography' && showCitations) {
+                  // 4. BLOCCO FOOTER BIBLIOGRAFICO OPZIONALE (solo se esplicitamente attivato dalla sidebar)
+                  if (block.type === 'bibliography') {
                     return (
                       <div
                         key={block.id}
@@ -3828,6 +4372,7 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
                         onRemoveBlock={handleRemoveBlock}
                         onToggleItem={handleToggleChecklistItem}
                         onUpdateItemText={handleUpdateChecklistItemText}
+                        onUpdateItemMeta={handleUpdateChecklistItemMeta}
                         onAddItem={handleAddChecklistItem}
                         onRemoveItem={handleRemoveChecklistItem}
                       />
@@ -3842,6 +4387,7 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
                         index={index}
                         totalBlocks={reportBlocks.length}
                         spanClass={spanClass}
+                        operatedSide={operatedSide}
                         onDragStart={handleDragStart}
                         onDragOver={handleDragOver}
                         onDrop={handleDrop}
@@ -3861,8 +4407,8 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
               </div>
 
               {/* MICRO-NOTA STRUMENTAZIONE AD ALTA PRECISIONE (visibile su schermo e in stampa A4) */}
-              <div className="mt-2 pt-1.5 border-t border-slate-200/80 print:border-slate-300 text-center">
-                <p className="text-[8.5px] text-slate-500 print:text-slate-600 tracking-tight leading-snug">
+              <div className="mt-1.5 pt-1 border-t border-slate-200/80 print:border-slate-300 text-center">
+                <p className="text-[8px] text-slate-500 print:text-slate-600 tracking-tight leading-snug">
                   Valutazioni biomeccaniche e neuromuscolari acquisite mediante strumentazione ad alta precisione: Pedane di forza VALD ForceDecks, Dinamometro VALD Dynamo, Accelerometri Vitruve ed Encoder lineare GymAware.
                 </p>
               </div>
