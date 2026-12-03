@@ -169,12 +169,14 @@ export const REPORT_TEST_CATEGORIES = [
       { id: 'cmj_jump_height', label: 'Altezza Salto (cm)', supportsLimb: false },
       { id: 'cmj_rsi_mod', label: 'RSImod (m/s)', supportsLimb: false },
       { id: 'cmj_peak_power_bm', label: 'Peak Power / BM (W/kg)', supportsLimb: false },
+      { id: 'cmj_ecc_impulse', label: 'Eccentric Impulse (L/R) (N·s)', supportsLimb: true },
       { id: 'cmj_contraction_time', label: 'Contraction Time (ms)', supportsLimb: false },
       { id: 'cmj_rfd_braking', label: 'Eccentric Braking RFD (N/s)', supportsLimb: false }
     ],
     kpiOptions: [
       { id: 'kpi_cmj_power_bm', label: 'Peak Power / BM (W/kg)' },
       { id: 'kpi_cmj_impulse_bars', label: 'Frenata vs Spinta (Barre L/R)' },
+      { id: 'kpi_cmj_ecc_impulse_lr', label: 'Eccentric Impulse (L/R) & LSI%' },
       { id: 'kpi_cmj_rfd', label: 'Eccentric Braking RFD (N/s)' },
       { id: 'kpi_cmj_ct', label: 'Contraction Time (ms)' }
     ],
@@ -454,6 +456,29 @@ export function parseCustomKpiId(kpiId) {
   return null;
 }
 
+export function cleanMetricUnit(rawUnit) {
+  return String(rawUnit || '')
+    .replace(/^\(+|\)+$/g, '')
+    .replace(/N-s/gi, 'N·s')
+    .trim();
+}
+
+export function formatMetricLabelWithUnit(rawName, rawUnit) {
+  const baseName = String(rawName || '')
+    .replace(/\(+\s*([^()]+?)\s*\)+/g, '($1)')
+    .replace(/N-s/gi, 'N·s')
+    .trim();
+  const unit = cleanMetricUnit(rawUnit);
+  if (!unit) return baseName;
+  if (
+    baseName.toLowerCase().includes(`(${unit.toLowerCase()})`) ||
+    /\([^()]+\)\s*$/.test(baseName)
+  ) {
+    return baseName;
+  }
+  return `${baseName} (${unit})`;
+}
+
 export function collectCustomMetricDefsForCategory(testTypeId, tests = []) {
   const keys = REPORT_CATEGORY_CUSTOM_KEYS[testTypeId] || [];
   if (keys.length === 0 || !Array.isArray(tests) || tests.length === 0) {
@@ -488,7 +513,7 @@ export function collectCustomMetricDefsForCategory(testTypeId, tests = []) {
         defsMap.set(compositeKey, {
           customTestType: k,
           metricName: name,
-          unit: item.unit ? String(item.unit).trim() : prev?.unit || '',
+          unit: cleanMetricUnit(item.unit) || prev?.unit || '',
           isBilateralLR: Boolean(hasLR || prev?.isBilateralLR)
         });
       });
@@ -498,10 +523,9 @@ export function collectCustomMetricDefsForCategory(testTypeId, tests = []) {
   const extraMetrics = [];
   const extraKpiOptions = [];
   defsMap.forEach((def) => {
-    const unitSuffix = def.unit ? ` (${def.unit})` : '';
     extraMetrics.push({
       id: `custom_metric::${def.customTestType}::${def.metricName}`,
-      label: `${def.metricName}${unitSuffix}`,
+      label: formatMetricLabelWithUnit(def.metricName, def.unit),
       supportsLimb: def.isBilateralLR,
       isCustom: true,
       customTestType: def.customTestType,
@@ -512,16 +536,16 @@ export function collectCustomMetricDefsForCategory(testTypeId, tests = []) {
     if (def.isBilateralLR) {
       extraKpiOptions.push({
         id: `kpi_custom_lr::${def.customTestType}::${def.metricName}`,
-        label: `${def.metricName} (SX/DX & LSI%)`
+        label: `${def.metricName.replace(/\(+\s*([^()]+?)\s*\)+/g, '($1)')} (SX/DX & LSI%)`
       });
       extraKpiOptions.push({
         id: `kpi_custom_bar::${def.customTestType}::${def.metricName}`,
-        label: `${def.metricName} (Barra Bilanc. L/R)`
+        label: `${def.metricName.replace(/\(+\s*([^()]+?)\s*\)+/g, '($1)')} (Barra Bilanc. L/R)`
       });
     } else {
       extraKpiOptions.push({
         id: `kpi_custom_scalar::${def.customTestType}::${def.metricName}`,
-        label: `${def.metricName}${unitSuffix}`
+        label: formatMetricLabelWithUnit(def.metricName, def.unit)
       });
     }
   });
@@ -542,7 +566,7 @@ export function getDynamicCategory(testTypeId, tests = []) {
 
 export function stripNumericTitlePrefix(titleStr) {
   return String(titleStr || '')
-    .replace(/^\s*#?\d+\s*[.):°\-–•]*\s*(?=[A-Za-zÀ-ÿ])/, '')
+    .replace(/^[\s\u00A0\u200B]*#?\d+[\s\u00A0.):°\-–•/]*(?=[A-Za-zÀ-ÿ])/u, '')
     .trim();
 }
 
@@ -877,7 +901,7 @@ export function extractParamFromSingleTest(
       customParsed.metricName
     );
     if (!item) return null;
-    const unit = item.unit ? String(item.unit).trim() : '';
+    const unit = cleanMetricUnit(item.unit);
     const isBi = Boolean(
       item.is_bilateral_lr ||
         (item.metric_value_sx !== null && item.metric_value_sx !== undefined) ||
@@ -1068,6 +1092,37 @@ export function extractParamFromSingleTest(
       if (l === null && r === null) return null;
       return { isDual: true, left: l, right: r, unit: 'N·s', decimals: 1, yMin: 0, yMax: 180 };
     }
+    case 'cmj_ecc_impulse': {
+      let l = parseNum(
+        test.eccBrakingSX ??
+          test.ecc_braking_sx ??
+          test.eccDecelSX ??
+          test.ecc_decel_sx ??
+          test.eccentricImpulseSX ??
+          test.eccentric_impulse_sx
+      );
+      let r = parseNum(
+        test.eccBrakingDX ??
+          test.ecc_braking_dx ??
+          test.eccDecelDX ??
+          test.ecc_decel_dx ??
+          test.eccentricImpulseDX ??
+          test.eccentric_impulse_dx
+      );
+      const cmEcc = findBilateralCustomMetricByKeywords(
+        test,
+        ['CMJ_BILATERALE', 'CMJ_BILATERAL'],
+        ['eccentric impulse', 'eccentric decel', 'eccentric braking', 'braking impulse', 'impulso frenata', 'impulso eccentrico', 'frenata']
+      );
+      if (cmEcc && (cmEcc.sx !== null || cmEcc.dx !== null)) {
+        if (l === null || r === null || (l === r && cmEcc.sx !== cmEcc.dx)) {
+          l = cmEcc.sx;
+          r = cmEcc.dx;
+        }
+      }
+      if (l === null && r === null) return null;
+      return { isDual: true, left: l, right: r, unit: 'N·s', decimals: 1, yMin: 0, yMax: 200 };
+    }
     case 'cmj_peak_power_bm': {
       // Peak Power / BM nel database/tabella è già registrato direttamente in W/kg (es. 41.4, 44.2)
       const pp = parseNum(test.peakPower ?? test.peak_power_w ?? test.potenza_picco);
@@ -1254,6 +1309,7 @@ function resolveCardMetricData(
     cmj_rsi_mod: 'm/s',
     cmj_jump_height: 'cm',
     cmj_conc_impulse: 'N·s',
+    cmj_ecc_impulse: 'N·s',
     cmj_peak_power_bm: 'W/kg',
     cmj_rfd_braking: 'N/s',
     quad_max_force_lr: 'N',
@@ -1475,24 +1531,24 @@ function buildBalanceBarData(title, subtitle, leftVal, rightVal, unit, opSide = 
   const dxShare = 100 - sxShare;
   const opVal = opSide === 'SX' ? leftVal : rightVal;
   const healthyVal = opSide === 'SX' ? rightVal : leftVal;
-  const opShare = opSide === 'SX' ? sxShare : dxShare;
-  const healthyShare = opSide === 'SX' ? dxShare : sxShare;
   const lsiPct = healthyVal > 0 ? (opVal / healthyVal) * 100 : 0;
-  const diffShare = opShare - healthyShare;
+  // Formula clinica uniforme a tutti i test: Deficit = -(100 - LSI) = LSI - 100
+  const deficitPct = lsiPct - 100;
+  const deficitSign = deficitPct > 0 ? '+' : '';
   const isTarget = lsiPct >= 90;
   const metricSuffix = isTarget
     ? `LSI: ${lsiPct.toFixed(1)}%`
-    : `LSI: ${lsiPct.toFixed(1)}% (Def. ${opSide}: ${diffShare.toFixed(1)}%)`;
+    : `LSI: ${lsiPct.toFixed(1)}% • Deficit ${opSide}: ${deficitSign}${deficitPct.toFixed(1)}%`;
 
   return {
     title,
-    subtitle,
+    subtitle: cleanMetricUnit(subtitle) || subtitle,
     hasData: true,
     sxShare,
     dxShare,
     sxRaw: leftVal,
     dxRaw: rightVal,
-    unit,
+    unit: cleanMetricUnit(unit) || unit,
     lsiPct,
     isTarget,
     operatedSide: opSide,
@@ -1678,7 +1734,9 @@ function resolveLeftKpiItems(
               t.eccDecelSX ??
               t.ecc_decel_sx ??
               t.eccentricBrakingSX ??
-              t.eccentric_braking_sx
+              t.eccentric_braking_sx ??
+              t.eccentricImpulseSX ??
+              t.eccentric_impulse_sx
           );
           let dx = parseNum(
             t.eccBrakingDX ??
@@ -1686,17 +1744,19 @@ function resolveLeftKpiItems(
               t.eccDecelDX ??
               t.ecc_decel_dx ??
               t.eccentricBrakingDX ??
-              t.eccentric_braking_dx
+              t.eccentric_braking_dx ??
+              t.eccentricImpulseDX ??
+              t.eccentric_impulse_dx
           );
-          if (sx === null || dx === null) {
-            const cmEcc = findBilateralCustomMetricByKeywords(
-              t,
-              ['CMJ_BILATERALE', 'CMJ_BILATERAL'],
-              ['eccentric decel', 'eccentric braking', 'braking impulse', 'impulso frenata', 'impulso eccentrico', 'frenata']
-            );
-            if (cmEcc && cmEcc.sx !== null && cmEcc.dx !== null) {
-              sx = sx ?? cmEcc.sx;
-              dx = dx ?? cmEcc.dx;
+          const cmEcc = findBilateralCustomMetricByKeywords(
+            t,
+            ['CMJ_BILATERALE', 'CMJ_BILATERAL'],
+            ['eccentric impulse', 'eccentric decel', 'eccentric braking', 'braking impulse', 'impulso frenata', 'impulso eccentrico', 'frenata']
+          );
+          if (cmEcc && cmEcc.sx !== null && cmEcc.dx !== null) {
+            if (sx === null || dx === null || (sx === dx && cmEcc.sx !== cmEcc.dx)) {
+              sx = cmEcc.sx;
+              dx = cmEcc.dx;
             }
           }
           if (sx === null || dx === null) return null;
@@ -1724,7 +1784,7 @@ function resolveLeftKpiItems(
           kind: 'impulse_balance',
           brakingBar: buildBalanceBarData(
             'Asimmetria Frenata',
-            'Eccentric Decel.',
+            'Eccentric Impulse',
             latestEcc?.sx ?? null,
             latestEcc?.dx ?? null,
             'N·s',
@@ -1738,6 +1798,51 @@ function resolveLeftKpiItems(
             'N·s',
             opSide
           )
+        };
+      }
+      case 'kpi_cmj_ecc_impulse_lr': {
+        const { latest } = findLatestValid((t) => {
+          let sx = parseNum(
+            t.eccBrakingSX ??
+              t.ecc_braking_sx ??
+              t.eccDecelSX ??
+              t.ecc_decel_sx ??
+              t.eccentricImpulseSX ??
+              t.eccentric_impulse_sx
+          );
+          let dx = parseNum(
+            t.eccBrakingDX ??
+              t.ecc_braking_dx ??
+              t.eccDecelDX ??
+              t.ecc_decel_dx ??
+              t.eccentricImpulseDX ??
+              t.eccentric_impulse_dx
+          );
+          const cmEcc = findBilateralCustomMetricByKeywords(
+            t,
+            ['CMJ_BILATERALE', 'CMJ_BILATERAL'],
+            ['eccentric impulse', 'eccentric decel', 'eccentric braking', 'braking impulse', 'impulso frenata', 'impulso eccentrico', 'frenata']
+          );
+          if (cmEcc && (cmEcc.sx !== null || cmEcc.dx !== null)) {
+            if (sx === null || dx === null || (sx === dx && cmEcc.sx !== cmEcc.dx)) {
+              sx = cmEcc.sx;
+              dx = cmEcc.dx;
+            }
+          }
+          if (sx === null && dx === null) return null;
+          return { sx, dx };
+        });
+        const lsi = latest ? calcClinicalLsiSummary(latest.sx, latest.dx, opSide) : null;
+        return {
+          id: kpiId,
+          kind: 'dual_compact',
+          label: 'Eccentric Impulse (N·s)',
+          unit: 'N·s',
+          decimals: 1,
+          sx: latest?.sx ?? null,
+          dx: latest?.dx ?? null,
+          lsi,
+          opSide
         };
       }
       case 'kpi_cmj_rfd': {
@@ -2067,25 +2172,27 @@ function resolveLeftKpiItems(
               return { sx, dx };
             });
             if (customKpi.mode === 'bar') {
+              const cleanU = cleanMetricUnit(detectedUnit);
               return {
                 id: kpiId,
                 kind: 'single_balance',
                 bar: buildBalanceBarData(
-                  customKpi.metricName,
-                  detectedUnit ? `(${detectedUnit})` : 'Bilanciamento L/R',
+                  customKpi.metricName.replace(/\(+\s*([^()]+?)\s*\)+/g, '($1)').trim(),
+                  cleanU || 'Bilanciamento L/R',
                   latest?.sx ?? null,
                   latest?.dx ?? null,
-                  detectedUnit,
+                  cleanU,
                   opSide
                 )
               };
             }
+            const cleanU = cleanMetricUnit(detectedUnit);
             const lsi = latest ? calcClinicalLsiSummary(latest.sx, latest.dx, opSide) : null;
             return {
               id: kpiId,
               kind: 'dual_compact',
-              label: detectedUnit ? `${customKpi.metricName} (${detectedUnit})` : customKpi.metricName,
-              unit: detectedUnit,
+              label: formatMetricLabelWithUnit(customKpi.metricName, cleanU),
+              unit: cleanU,
               decimals: 1,
               sx: latest?.sx ?? null,
               dx: latest?.dx ?? null,
@@ -2105,12 +2212,13 @@ function resolveLeftKpiItems(
             if (item.unit) detectedUnit = String(item.unit).trim();
             return parseNum(item.metric_value);
           });
+          const cleanU = cleanMetricUnit(detectedUnit);
           return {
             id: kpiId,
             kind: 'scalar',
-            label: customKpi.metricName,
+            label: customKpi.metricName.replace(/\(+\s*([^()]+?)\s*\)+/g, '($1)').trim(),
             value: latest,
-            unit: detectedUnit,
+            unit: cleanU,
             decimals: 1,
             delta: calcDeltaPct(latest, prev)
           };
@@ -2172,12 +2280,12 @@ function CardTrendChartSvg({ multiMetricData, metricData, operatedSide = 'DX' })
       !activeMetricsWithData.some((m) => m.isDual));
 
   const width = 280;
-  const height = 128;
+  const height = 132;
   const margin = {
     top: 20,
     right: 20,
     left: 20,
-    bottom: 26
+    bottom: 30
   };
 
   if (!hasData || timeline.length === 0) {
@@ -2235,9 +2343,9 @@ function CardTrendChartSvg({ multiMetricData, metricData, operatedSide = 'DX' })
     const rawMin = Math.min(...rawVals);
     const rawMax = Math.max(...rawVals);
     const rawSpan = rawMax - rawMin;
-    // Domain con margine obbligatorio +15% / -15% affinché nessuna serie risulti schiacciata sul fondo
-    const domainPad =
-      rawSpan > 0 ? rawSpan * 0.15 : Math.max(Math.abs(rawMin) * 0.15, 0.05);
+    // Domain con margine verticale ampio (es. dataMin - 2 / dataMax + 2) per non tagliare mai le etichette sotto i punti inferiori (es. 7.1 in SL CMJ)
+    const minPad = rawMax <= 3 ? 0.15 : 2;
+    const domainPad = rawSpan > 0 ? Math.max(rawSpan * 0.22, minPad) : Math.max(Math.abs(rawMin) * 0.2, minPad);
     const sMin = rawMin - domainPad;
     const sMax = rawMax + domainPad;
     const valSpan = sMax - sMin;
@@ -2245,7 +2353,7 @@ function CardTrendChartSvg({ multiMetricData, metricData, operatedSide = 'DX' })
     const [topFrac, botFrac] =
       metrics.length > 1
         ? laneBounds[metricSlotIdx % laneBounds.length]
-        : [0.14, 0.7];
+        : [0.12, 0.6];
 
     const yAxisId = showRightAxis && metricSlotIdx === 1 ? 'right' : 'left';
 
@@ -2429,7 +2537,7 @@ function CardTrendChartSvg({ multiMetricData, metricData, operatedSide = 'DX' })
 
       <svg
         width="100%"
-        height="102"
+        height="108"
         viewBox={`0 0 ${width} ${height}`}
         className="overflow-visible block"
       >
@@ -2725,7 +2833,9 @@ function ValdMetricCard({
       ? 'sm:col-span-2 print:col-span-2 print-col-span-2'
       : 'col-span-1 print-col-span-1';
 
-  const displayTitle = stripNumericTitlePrefix(card.title || activeCategory.label);
+  const displayTitle = card.customTitle
+    ? stripNumericTitlePrefix(card.title || activeCategory.label)
+    : stripNumericTitlePrefix(activeCategory.label || card.title);
 
   return (
     <div

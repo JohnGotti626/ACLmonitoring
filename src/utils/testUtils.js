@@ -43,6 +43,7 @@ export const DEFAULT_CUSTOM_METRIC_SUGGESTIONS = {
     { metric_name: 'Velocità Media Concentrica VBT', unit: 'm/s' }
   ],
   CMJ_BILATERALE: [
+    { metric_name: 'Eccentric Impulse', unit: 'N·s', is_bilateral_lr: true },
     { metric_name: 'Angolo Flessione Ginocchio Max', unit: 'gradi' },
     { metric_name: 'Tempo di Volo', unit: 'ms' },
     { metric_name: 'Velocità di Stacco (Takeoff Velocity)', unit: 'm/s' },

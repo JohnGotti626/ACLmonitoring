@@ -1392,21 +1392,31 @@ export default function ModalNuovaValutazione({
                   </div>
 
                   <div className="p-3.5 rounded-xl bg-white border border-slate-200 space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-slate-900">Eccentric Braking Impulse (N·s)</span>
-                      <span className="text-[10px] font-mono font-bold text-emerald-700">
-                        {computeLSI(form.eccBrakingSX, form.eccBrakingDX) !== null
-                          ? `LSI: ${computeLSI(form.eccBrakingSX, form.eccBrakingDX)}%`
-                          : 'LSI: N/A'}
-                      </span>
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-xs font-bold text-slate-900">Eccentric Impulse / Frenata (N·s)</span>
+                      {(() => {
+                        const lsiVal = computeLSI(form.eccBrakingSX, form.eccBrakingDX);
+                        const defVal = lsiVal !== null ? parseFloat((lsiVal - 100).toFixed(1)) : null;
+                        return (
+                          <span className="text-[10px] font-mono font-bold text-emerald-700">
+                            {lsiVal !== null
+                              ? `LSI: ${lsiVal}% • Deficit ${opKnee}: ${defVal > 0 ? `+${defVal}` : defVal}%`
+                              : 'LSI: N/A'}
+                          </span>
+                        );
+                      })()}
                     </div>
                     <div className="grid grid-cols-2 gap-2 text-xs">
                       <div>
-                        <label className="block text-slate-500 text-[10px] mb-1">Sinistro (SX)</label>
+                        <label className="block text-slate-500 text-[10px] mb-1">
+                          Sinistro (SX) {opKnee === 'SX' ? '• Op.' : '• Sano'}
+                        </label>
                         <input type="number" step="0.1" placeholder="N/A" value={form.eccBrakingSX} onChange={(e) => handleChange('eccBrakingSX', e.target.value)} className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-slate-900 font-mono text-xs font-bold" />
                       </div>
                       <div>
-                        <label className="block text-slate-500 text-[10px] mb-1">Destro (DX)</label>
+                        <label className="block text-slate-500 text-[10px] mb-1">
+                          Destro (DX) {opKnee === 'DX' ? '• Op.' : '• Sano'}
+                        </label>
                         <input type="number" step="0.1" placeholder="N/A" value={form.eccBrakingDX} onChange={(e) => handleChange('eccBrakingDX', e.target.value)} className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-slate-900 font-mono text-xs font-bold" />
                       </div>
                     </div>
