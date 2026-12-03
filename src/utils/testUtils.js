@@ -54,6 +54,7 @@ export const DEFAULT_CUSTOM_METRIC_SUGGESTIONS = {
     { metric_name: 'Picco Forza Verticale Atterraggio', unit: 'BW' }
   ],
   RSI_DROP_JUMP: [
+    { metric_name: 'Eccentric Impulse', unit: 'N·s', is_bilateral_lr: true },
     { metric_name: 'Angolo Flessione Ginocchio al Contatto', unit: 'gradi' },
     { metric_name: 'Picco Forza Verticale vGRF', unit: 'BW' },
     { metric_name: 'Stiffness Verticale Kvert', unit: 'kN/m' }
@@ -134,12 +135,18 @@ export async function fetchPatientPreviousCustomMetrics(patient, testTypeInput) 
       byType.forEach(m => {
         if (!m?.metric_name) return;
         const key = m.metric_name.trim().toLowerCase();
+        const isBi = Boolean(
+          m.is_bilateral_lr ||
+          m.metric_value_sx !== undefined ||
+          m.metric_value_dx !== undefined
+        );
         if (m.is_hidden) {
           hiddenSet.add(key);
         } else if (!hiddenSet.has(key)) {
           templateMap.set(key, {
             metric_name: m.metric_name.trim(),
-            unit: m.unit || ''
+            unit: m.unit || '',
+            is_bilateral_lr: isBi || Boolean(templateMap.get(key)?.is_bilateral_lr)
           });
         }
       });
@@ -163,14 +170,18 @@ export async function fetchPatientPreviousCustomMetrics(patient, testTypeInput) 
       if (!error && Array.isArray(data)) {
         data.forEach(row => {
           if (!row?.metric_name) return;
-          const key = row.metric_name.trim().toLowerCase();
+          const rawName = row.metric_name.trim();
+          const lrMatch = rawName.match(/^(.*?)\s*\[(SX|DX)\]$/i);
+          const cleanName = lrMatch ? lrMatch[1].trim() : rawName;
+          const key = cleanName.toLowerCase();
           if (row.is_hidden) {
             hiddenSet.add(key);
             templateMap.delete(key);
           } else if (!hiddenSet.has(key)) {
             templateMap.set(key, {
-              metric_name: row.metric_name.trim(),
-              unit: row.unit || templateMap.get(key)?.unit || ''
+              metric_name: cleanName,
+              unit: row.unit || templateMap.get(key)?.unit || '',
+              is_bilateral_lr: Boolean(lrMatch) || Boolean(templateMap.get(key)?.is_bilateral_lr)
             });
           }
         });
@@ -229,18 +240,51 @@ export async function saveCustomMetricsToSupabase({
 
   if (!isPatientUuid) return;
 
-  const measuredRows = customMetricsList
+  const measuredRows = [];
+  customMetricsList
     .filter(m => m && typeof m.metric_name === 'string' && m.metric_name.trim() !== '')
-    .map(m => ({
-      patient_id: patientId,
-      evaluation_id: isEvalUuid ? evaluationId : null,
-      session_key: sessionKey || String(evaluationId || ''),
-      test_type: testType,
-      metric_name: m.metric_name.trim(),
-      unit: m.unit ? m.unit.trim() : null,
-      metric_value: toStrictNullOrNumber(m.metric_value, true),
-      is_hidden: Boolean(m.is_hidden)
-    }));
+    .forEach(m => {
+      const baseName = m.metric_name.trim();
+      const unitStr = m.unit ? m.unit.trim() : null;
+      const isBi = Boolean(
+        m.is_bilateral_lr ||
+        m.metric_value_sx !== undefined ||
+        m.metric_value_dx !== undefined
+      );
+      if (isBi) {
+        measuredRows.push({
+          patient_id: patientId,
+          evaluation_id: isEvalUuid ? evaluationId : null,
+          session_key: sessionKey || String(evaluationId || ''),
+          test_type: testType,
+          metric_name: `${baseName} [SX]`,
+          unit: unitStr,
+          metric_value: toStrictNullOrNumber(m.metric_value_sx, true),
+          is_hidden: Boolean(m.is_hidden)
+        });
+        measuredRows.push({
+          patient_id: patientId,
+          evaluation_id: isEvalUuid ? evaluationId : null,
+          session_key: sessionKey || String(evaluationId || ''),
+          test_type: testType,
+          metric_name: `${baseName} [DX]`,
+          unit: unitStr,
+          metric_value: toStrictNullOrNumber(m.metric_value_dx, true),
+          is_hidden: Boolean(m.is_hidden)
+        });
+      } else {
+        measuredRows.push({
+          patient_id: patientId,
+          evaluation_id: isEvalUuid ? evaluationId : null,
+          session_key: sessionKey || String(evaluationId || ''),
+          test_type: testType,
+          metric_name: baseName,
+          unit: unitStr,
+          metric_value: toStrictNullOrNumber(m.metric_value, true),
+          is_hidden: Boolean(m.is_hidden)
+        });
+      }
+    });
 
   if (measuredRows.length > 0) {
     try {
@@ -262,13 +306,14 @@ export async function hideCustomMetricInSupabase(patientId, testTypeInput, metri
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(patientId);
   if (!isPatientUuid) return;
 
+  const clean = metricName.trim();
   try {
     await supabase
       .from('patient_custom_metrics')
       .update({ is_hidden: true })
       .eq('patient_id', patientId)
       .eq('test_type', testType)
-      .ilike('metric_name', metricName.trim());
+      .in('metric_name', [clean, `${clean} [SX]`, `${clean} [DX]`]);
   } catch (err) {
     console.warn('Info hideCustomMetricInSupabase:', err);
   }
@@ -601,10 +646,16 @@ export function sanitizeCustomMetricsMap(customMetricsMap) {
       const lower = name.toLowerCase();
       if (seen.has(lower)) return;
       seen.add(lower);
+      const sxVal = toStrictNullOrNumber(item.metric_value_sx, true);
+      const dxVal = toStrictNullOrNumber(item.metric_value_dx, true);
+      const isBi = Boolean(item.is_bilateral_lr || sxVal !== null || dxVal !== null);
       items.push({
         metric_name: name,
         unit: item.unit ? String(item.unit).trim() : '',
+        is_bilateral_lr: isBi,
         metric_value: toStrictNullOrNumber(item.metric_value, true),
+        metric_value_sx: sxVal,
+        metric_value_dx: dxVal,
         is_hidden: Boolean(item.is_hidden)
       });
     });
@@ -643,10 +694,19 @@ export function mergeCustomMetricsMaps(oldMap, newMap) {
         byName.set(key, {
           metric_name: incItem.metric_name,
           unit: incItem.unit || prev?.unit || '',
+          is_bilateral_lr: Boolean(incItem.is_bilateral_lr || prev?.is_bilateral_lr),
           metric_value:
             incItem.metric_value !== null && incItem.metric_value !== undefined
               ? incItem.metric_value
               : (prev?.metric_value ?? null),
+          metric_value_sx:
+            incItem.metric_value_sx !== null && incItem.metric_value_sx !== undefined
+              ? incItem.metric_value_sx
+              : (prev?.metric_value_sx ?? null),
+          metric_value_dx:
+            incItem.metric_value_dx !== null && incItem.metric_value_dx !== undefined
+              ? incItem.metric_value_dx
+              : (prev?.metric_value_dx ?? null),
           is_hidden: false
         });
       }

@@ -833,7 +833,7 @@ export default function TabBatteriaTest({
       const list = Array.isArray(cm[row.customTestType]) ? cm[row.customTestType] : [];
       const nextList = list.map((item) =>
         item.metric_name?.trim().toLowerCase() === row.customMetricName?.trim().toLowerCase()
-          ? { ...item, metric_value: null }
+          ? { ...item, metric_value: null, metric_value_sx: null, metric_value_dx: null }
           : item
       );
       finalCleaned = {
@@ -1129,6 +1129,26 @@ export default function TabBatteriaTest({
             getValue: (t) => fmtSingle(t?.eccBrakingRfd ?? t?.ecc_braking_rfd, 'N/s')
           },
           {
+            key: 'eccBrakingSplit',
+            label: 'Eccentric Braking Impulse (SX / DX)',
+            unit: 'N·s',
+            dotColor: 'bg-sky-600',
+            getValue: (t) => fmtPair(t?.eccBrakingSX ?? t?.ecc_braking_sx, t?.eccBrakingDX ?? t?.ecc_braking_dx),
+            getTooltip: (t) => {
+              const sx = toStrictNullOrNumber(t?.eccBrakingSX ?? t?.ecc_braking_sx);
+              const dx = toStrictNullOrNumber(t?.eccBrakingDX ?? t?.ecc_braking_dx);
+              const lsi = calcRatioLsi(sx, dx, operatedLimb);
+              return sx !== null && dx !== null
+                ? {
+                    title: 'Eccentric Braking Impulse (SX vs DX)',
+                    sx: `${sx} N·s`,
+                    dx: `${dx} N·s`,
+                    asym: lsi ? `LSI: ${lsi}%` : 'LSI: N/A'
+                  }
+                : null;
+            }
+          },
+          {
             key: 'concImpulseSplit',
             label: 'Concentric Impulse (SX / DX)',
             unit: 'N·s',
@@ -1376,47 +1396,114 @@ export default function TabBatteriaTest({
         list.forEach(m => {
           if (!m?.metric_name) return;
           const compositeKey = `${tType}::${m.metric_name.trim().toLowerCase()}`;
+          const isBi = Boolean(
+            m.is_bilateral_lr ||
+            m.metric_value_sx !== null && m.metric_value_sx !== undefined ||
+            m.metric_value_dx !== null && m.metric_value_dx !== undefined
+          );
           if (m.is_hidden) {
             hiddenMetricsSet.add(compositeKey);
             customMetricsMap.delete(compositeKey);
           } else if (!hiddenMetricsSet.has(compositeKey)) {
+            const prevDef = customMetricsMap.get(compositeKey);
             customMetricsMap.set(compositeKey, {
               testType: tType,
               metricName: m.metric_name.trim(),
-              unit: m.unit || customMetricsMap.get(compositeKey)?.unit || ''
+              unit: m.unit || prevDef?.unit || '',
+              isBilateralLR: Boolean(isBi || prevDef?.isBilateralLR)
             });
           }
         });
       });
     });
 
-    const dynamicCustomRows = Array.from(customMetricsMap.values()).map(cmDef => ({
-      key: `custom_${cmDef.testType}_${cmDef.metricName}`,
-      label: cmDef.metricName,
-      unit: cmDef.unit || '',
-      isCustomMetric: true,
-      customTestType: cmDef.testType,
-      customMetricName: cmDef.metricName,
-      dotColor: 'bg-emerald-500',
-      getRawValue: (t) => {
-        const arr = t?.custom_metrics?.[cmDef.testType];
-        if (!Array.isArray(arr)) return null;
-        const found = arr.find(
-          item => !item.is_hidden && item.metric_name?.trim().toLowerCase() === cmDef.metricName.toLowerCase()
-        );
-        return found ? toStrictNullOrNumber(found.metric_value, true) : null;
-      },
-      getValue: (t) => {
-        const arr = t?.custom_metrics?.[cmDef.testType];
-        if (!Array.isArray(arr)) return 'Non testato';
-        const found = arr.find(
-          item => !item.is_hidden && item.metric_name?.trim().toLowerCase() === cmDef.metricName.toLowerCase()
-        );
-        const val = found ? toStrictNullOrNumber(found.metric_value, true) : null;
-        if (val === null) return 'Non testato';
-        return `${val}${cmDef.unit ? ` ${cmDef.unit}` : ''}`;
+    const dynamicCustomRows = Array.from(customMetricsMap.values()).map(cmDef => {
+      if (cmDef.isBilateralLR) {
+        return {
+          key: `custom_${cmDef.testType}_${cmDef.metricName}`,
+          label: `${cmDef.metricName} (SX / DX)`,
+          unit: cmDef.unit || '',
+          isCustomMetric: true,
+          isBilateralLR: true,
+          customTestType: cmDef.testType,
+          customMetricName: cmDef.metricName,
+          dotColor: 'bg-sky-600',
+          getRawValue: (t) => {
+            const arr = t?.custom_metrics?.[cmDef.testType];
+            if (!Array.isArray(arr)) return null;
+            const found = arr.find(
+              item => !item.is_hidden && item.metric_name?.trim().toLowerCase() === cmDef.metricName.toLowerCase()
+            );
+            if (!found) return null;
+            const sx = toStrictNullOrNumber(found.metric_value_sx, true);
+            const dx = toStrictNullOrNumber(found.metric_value_dx, true);
+            if (sx !== null && dx !== null) {
+              return calcRatioLsi(sx, dx, operatedLimb);
+            }
+            return operatedLimb === 'SX' ? sx : dx;
+          },
+          getValue: (t) => {
+            const arr = t?.custom_metrics?.[cmDef.testType];
+            if (!Array.isArray(arr)) return 'Non testato';
+            const found = arr.find(
+              item => !item.is_hidden && item.metric_name?.trim().toLowerCase() === cmDef.metricName.toLowerCase()
+            );
+            if (!found) return 'Non testato';
+            const sx = toStrictNullOrNumber(found.metric_value_sx, true);
+            const dx = toStrictNullOrNumber(found.metric_value_dx, true);
+            if (sx === null && dx === null) return 'Non testato';
+            return `${sx ?? 'N/A'} / ${dx ?? 'N/A'}`;
+          },
+          getTooltip: (t) => {
+            const arr = t?.custom_metrics?.[cmDef.testType];
+            if (!Array.isArray(arr)) return null;
+            const found = arr.find(
+              item => !item.is_hidden && item.metric_name?.trim().toLowerCase() === cmDef.metricName.toLowerCase()
+            );
+            if (!found) return null;
+            const sx = toStrictNullOrNumber(found.metric_value_sx, true);
+            const dx = toStrictNullOrNumber(found.metric_value_dx, true);
+            if (sx === null && dx === null) return null;
+            const lsi = calcRatioLsi(sx, dx, operatedLimb);
+            const u = cmDef.unit ? ` ${cmDef.unit}` : '';
+            return {
+              title: `${cmDef.metricName} (SX vs DX)`,
+              sx: sx !== null ? `${sx}${u}` : 'N/A',
+              dx: dx !== null ? `${dx}${u}` : 'N/A',
+              asym: lsi !== null ? `LSI: ${lsi}%` : 'LSI: N/A'
+            };
+          }
+        };
       }
-    }));
+
+      return {
+        key: `custom_${cmDef.testType}_${cmDef.metricName}`,
+        label: cmDef.metricName,
+        unit: cmDef.unit || '',
+        isCustomMetric: true,
+        customTestType: cmDef.testType,
+        customMetricName: cmDef.metricName,
+        dotColor: 'bg-emerald-500',
+        getRawValue: (t) => {
+          const arr = t?.custom_metrics?.[cmDef.testType];
+          if (!Array.isArray(arr)) return null;
+          const found = arr.find(
+            item => !item.is_hidden && item.metric_name?.trim().toLowerCase() === cmDef.metricName.toLowerCase()
+          );
+          return found ? toStrictNullOrNumber(found.metric_value, true) : null;
+        },
+        getValue: (t) => {
+          const arr = t?.custom_metrics?.[cmDef.testType];
+          if (!Array.isArray(arr)) return 'Non testato';
+          const found = arr.find(
+            item => !item.is_hidden && item.metric_name?.trim().toLowerCase() === cmDef.metricName.toLowerCase()
+          );
+          const val = found ? toStrictNullOrNumber(found.metric_value, true) : null;
+          if (val === null) return 'Non testato';
+          return `${val}${cmDef.unit ? ` ${cmDef.unit}` : ''}`;
+        }
+      };
+    });
 
     return [...standardRows, ...dynamicCustomRows];
   };

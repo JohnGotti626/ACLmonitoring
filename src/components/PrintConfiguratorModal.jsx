@@ -207,15 +207,17 @@ export const REPORT_TEST_CATEGORIES = [
     metrics: [
       { id: 'dj_rsi_mod', label: 'RSI (m/s)', supportsLimb: false },
       { id: 'dj_contact_time', label: 'Contact Time / GCT (ms)', supportsLimb: false },
+      { id: 'dj_ecc_impulse', label: 'Eccentric Impulse SX vs DX (N·s)', supportsLimb: true },
       { id: 'dj_landing_force', label: 'Peak Landing Force SX vs DX (N)', supportsLimb: true }
     ],
     kpiOptions: [
-      { id: 'kpi_dj_landing_lsi', label: 'Peak Landing Force & LSI%' },
+      { id: 'kpi_dj_ecc_impulse_lsi', label: 'Eccentric Impulse & LSI% (N·s)' },
       { id: 'kpi_dj_gct_target', label: 'Soglia Reattività GCT (< 250ms)' },
-      { id: 'kpi_dj_rsi_delta', label: 'Progressione RSI (Δ% vs Prec.)' }
+      { id: 'kpi_dj_rsi_delta', label: 'Progressione RSI (Δ% vs Prec.)' },
+      { id: 'kpi_dj_landing_lsi', label: 'Peak Landing Force & LSI% (N)' }
     ],
     defaultChartParams: ['dj_rsi_mod', 'dj_contact_time'],
-    defaultLeftKpis: ['kpi_dj_landing_lsi', 'kpi_dj_gct_target']
+    defaultLeftKpis: ['kpi_dj_ecc_impulse_lsi', 'kpi_dj_gct_target']
   },
   {
     id: 'SL_DJ',
@@ -277,8 +279,12 @@ const PARAM_LEGACY_ALIAS = {
   triple_hop_lsi: 'imtp_peak_force'
 };
 
+const FINAL_COMMENT_SECOND_PARAGRAPH =
+  'Si attende il benestare clinico del Chirurgo Ortopedico alla prossima visita di controllo prima di introdurre cambi di direzione, corsa ad alta intensità e progressioni sport-specifiche sul campo.';
+
 const DEFAULT_FINAL_COMMENT_TEXT =
-  "Quadro clinico-funzionale in netta progressione con ottima risposta biologica dell'innesto e completa assenza di versamento articolare o dolore durante i carichi controllati. L'arto operato evidenzia un trend di recupero positivo su forza e parametri neuromuscolari; prosegue il lavoro differenziato mirato a colmare il residuo gap di simmetria verso il target LSI ≥ 90%.\nSi attende il benestare clinico del Chirurgo Ortopedico alla prossima visita di controllo prima di introdurre cambi di direzione ad alta intensità, contrasti e progressioni sport-specifiche sul campo.";
+  "Quadro clinico-funzionale in netta progressione con ottima risposta biologica dell'innesto e completa assenza di versamento articolare o dolore durante i carichi controllati. L'arto operato evidenzia un trend di recupero positivo su forza e parametri neuromuscolari; prosegue il lavoro differenziato mirato a colmare il residuo gap di simmetria verso il target LSI ≥ 90%.\n" +
+  FINAL_COMMENT_SECOND_PARAGRAPH;
 
 const GRAFT_TYPE_SUGGESTIONS = [
   'STG - Semitendinoso/Gracile',
@@ -408,9 +414,135 @@ export const MULTI_METRIC_PALETTE = [
   }
 ];
 
+export const REPORT_CATEGORY_CUSTOM_KEYS = {
+  ISO_QUAD: ['ISO_PUSH_LEG_EXT', 'ISO_EXT'],
+  ISO_CURL: ['ISO_PUSH_LEG_CURL', 'ISO_CURL'],
+  CMJ_BILATERALE: ['CMJ_BILATERALE', 'CMJ_BILATERAL'],
+  SL_CMJ: ['CMJ_MONOPODALICO', 'CMJ_SL'],
+  DJ_BILATERALE: ['RSI_DROP_JUMP', 'DJ_BILATERAL'],
+  SL_DJ: ['SL_DROP_JUMP', 'DJ_SL'],
+  IMTP_HOP: ['FORZA_ACCESSORIA', 'FORZA_DINAMICA', 'SCORE_CLINICI', 'CLINICAL_SCORES']
+};
+
+export function parseCustomChartParamId(paramId) {
+  if (typeof paramId !== 'string' || !paramId.startsWith('custom_metric::')) return null;
+  const parts = paramId.split('::');
+  if (parts.length < 3) return null;
+  return { customTestType: parts[1], metricName: parts.slice(2).join('::') };
+}
+
+export function parseCustomKpiId(kpiId) {
+  if (typeof kpiId !== 'string') return null;
+  if (kpiId.startsWith('kpi_custom_lr::')) {
+    const parts = kpiId.split('::');
+    return parts.length >= 3
+      ? { mode: 'lr', customTestType: parts[1], metricName: parts.slice(2).join('::') }
+      : null;
+  }
+  if (kpiId.startsWith('kpi_custom_bar::')) {
+    const parts = kpiId.split('::');
+    return parts.length >= 3
+      ? { mode: 'bar', customTestType: parts[1], metricName: parts.slice(2).join('::') }
+      : null;
+  }
+  if (kpiId.startsWith('kpi_custom_scalar::')) {
+    const parts = kpiId.split('::');
+    return parts.length >= 3
+      ? { mode: 'scalar', customTestType: parts[1], metricName: parts.slice(2).join('::') }
+      : null;
+  }
+  return null;
+}
+
+export function collectCustomMetricDefsForCategory(testTypeId, tests = []) {
+  const keys = REPORT_CATEGORY_CUSTOM_KEYS[testTypeId] || [];
+  if (keys.length === 0 || !Array.isArray(tests) || tests.length === 0) {
+    return { extraMetrics: [], extraKpiOptions: [] };
+  }
+  const defsMap = new Map();
+  const hiddenSet = new Set();
+
+  tests.forEach((t) => {
+    const cmObj = t?.custom_metrics;
+    if (!cmObj || typeof cmObj !== 'object') return;
+    keys.forEach((k) => {
+      const list = cmObj[k];
+      if (!Array.isArray(list)) return;
+      list.forEach((item) => {
+        if (!item?.metric_name) return;
+        const name = item.metric_name.trim();
+        if (!name) return;
+        const compositeKey = `${k}::${name.toLowerCase()}`;
+        if (item.is_hidden) {
+          hiddenSet.add(compositeKey);
+          defsMap.delete(compositeKey);
+          return;
+        }
+        if (hiddenSet.has(compositeKey)) return;
+        const hasLR = Boolean(
+          item.is_bilateral_lr ||
+            (item.metric_value_sx !== null && item.metric_value_sx !== undefined) ||
+            (item.metric_value_dx !== null && item.metric_value_dx !== undefined)
+        );
+        const prev = defsMap.get(compositeKey);
+        defsMap.set(compositeKey, {
+          customTestType: k,
+          metricName: name,
+          unit: item.unit ? String(item.unit).trim() : prev?.unit || '',
+          isBilateralLR: Boolean(hasLR || prev?.isBilateralLR)
+        });
+      });
+    });
+  });
+
+  const extraMetrics = [];
+  const extraKpiOptions = [];
+  defsMap.forEach((def) => {
+    const unitSuffix = def.unit ? ` (${def.unit})` : '';
+    extraMetrics.push({
+      id: `custom_metric::${def.customTestType}::${def.metricName}`,
+      label: `${def.metricName}${unitSuffix}`,
+      supportsLimb: def.isBilateralLR,
+      isCustom: true,
+      customTestType: def.customTestType,
+      customName: def.metricName,
+      customUnit: def.unit,
+      isBilateralLR: def.isBilateralLR
+    });
+    if (def.isBilateralLR) {
+      extraKpiOptions.push({
+        id: `kpi_custom_lr::${def.customTestType}::${def.metricName}`,
+        label: `${def.metricName} (SX/DX & LSI%)`
+      });
+      extraKpiOptions.push({
+        id: `kpi_custom_bar::${def.customTestType}::${def.metricName}`,
+        label: `${def.metricName} (Barra Bilanc. L/R)`
+      });
+    } else {
+      extraKpiOptions.push({
+        id: `kpi_custom_scalar::${def.customTestType}::${def.metricName}`,
+        label: `${def.metricName}${unitSuffix}`
+      });
+    }
+  });
+
+  return { extraMetrics, extraKpiOptions };
+}
+
+export function getDynamicCategory(testTypeId, tests = []) {
+  const base = getTestCategoryById(testTypeId);
+  const { extraMetrics, extraKpiOptions } = collectCustomMetricDefsForCategory(base.id, tests);
+  if (extraMetrics.length === 0 && extraKpiOptions.length === 0) return base;
+  return {
+    ...base,
+    metrics: [...base.metrics, ...extraMetrics],
+    kpiOptions: [...(base.kpiOptions || []), ...extraKpiOptions]
+  };
+}
+
 export function stripNumericTitlePrefix(titleStr) {
   return String(titleStr || '')
-    .replace(/^\s*#?\d+[\s.\-–:]+(?=[A-Za-zÀ-ÿ])/, '')
+    .replace(/^\s*#?\d+\s*[.):°\-–•]*\s*(?=[A-Za-zÀ-ÿ])/, '')
     .trim();
 }
 
@@ -426,6 +558,10 @@ export function normalizeSelectedParamsForTestType(testTypeId, selectedParams, f
   const validSet = new Set(cat.metrics.map((m) => m.id));
   const unique = [];
   rawList.forEach((raw) => {
+    if (parseCustomChartParamId(raw)) {
+      if (!unique.includes(raw) && unique.length < 2) unique.push(raw);
+      return;
+    }
     const norm = normalizeMetricForTestType(cat.id, raw);
     if (validSet.has(norm) && !unique.includes(norm) && unique.length < 2) {
       unique.push(norm);
@@ -448,7 +584,16 @@ export function normalizeLeftKpisForTestType(testTypeId, leftKpis) {
     Array.isArray(leftKpis) && leftKpis.length > 0 ? leftKpis : cat.defaultLeftKpis || [];
 
   const unique = [];
-  rawList.forEach((id) => {
+  rawList.forEach((rawId) => {
+    // Migra vecchio KPI DJ Peak Landing Force -> Eccentric Impulse (N·s)
+    const id =
+      cat.id === 'DJ_BILATERALE' && rawId === 'kpi_dj_landing_lsi'
+        ? 'kpi_dj_ecc_impulse_lsi'
+        : rawId;
+    if (parseCustomKpiId(id)) {
+      if (!unique.includes(id) && unique.length < 3) unique.push(id);
+      return;
+    }
     if (validSet.has(id) && !unique.includes(id) && unique.length < 3) {
       unique.push(id);
     }
@@ -467,6 +612,13 @@ export function getTestCategoryById(testTypeId) {
 
 export function inferTestTypeFromParam(paramId, fallbackTitle = '') {
   if (paramId) {
+    const customParsed = parseCustomChartParamId(paramId);
+    if (customParsed) {
+      const ownerByCustom = Object.entries(REPORT_CATEGORY_CUSTOM_KEYS).find(([, ks]) =>
+        ks.includes(customParsed.customTestType)
+      );
+      if (ownerByCustom) return ownerByCustom[0];
+    }
     const resolvedParam = PARAM_LEGACY_ALIAS[paramId] || paramId;
     const owner = REPORT_TEST_CATEGORIES.find((cat) =>
       cat.metrics.some((m) => m.id === resolvedParam || m.id === paramId)
@@ -486,13 +638,29 @@ export function inferTestTypeFromParam(paramId, fallbackTitle = '') {
 }
 
 export function normalizeMetricForTestType(testTypeId, paramId) {
+  if (parseCustomChartParamId(paramId)) return paramId;
   const cat = getTestCategoryById(testTypeId);
   const aliased = PARAM_LEGACY_ALIAS[paramId] || paramId;
   const match = cat.metrics.find((m) => m.id === aliased || m.id === paramId);
   return match ? match.id : cat.metrics[0].id;
 }
 
-export function getMetricMeta(testTypeId, paramId) {
+export function getMetricMeta(testTypeId, paramId, tests = []) {
+  const customParsed = parseCustomChartParamId(paramId);
+  if (customParsed) {
+    const dynCat = getDynamicCategory(testTypeId, tests);
+    const match = dynCat.metrics.find((m) => m.id === paramId);
+    if (match) return match;
+    return {
+      id: paramId,
+      label: customParsed.metricName,
+      supportsLimb: true,
+      isCustom: true,
+      customTestType: customParsed.customTestType,
+      customName: customParsed.metricName,
+      customUnit: ''
+    };
+  }
   const cat = getTestCategoryById(testTypeId);
   return cat.metrics.find((m) => m.id === paramId) || cat.metrics[0];
 }
@@ -550,7 +718,7 @@ export const DEFAULT_REPORT_CARDS = [
     citationKey: 'lsiBrakingImpulse',
     selectedParam: 'dj_rsi_mod',
     selectedParams: ['dj_rsi_mod', 'dj_contact_time'],
-    leftKpis: ['kpi_dj_landing_lsi', 'kpi_dj_gct_target'],
+    leftKpis: ['kpi_dj_ecc_impulse_lsi', 'kpi_dj_gct_target'],
     limbMode: 'BOTH'
   }
 ];
@@ -630,6 +798,61 @@ function extractCustomRfdSide(test, expectedKeys = ['ISO_PUSH_LEG_EXT', 'ISO_EXT
   return null;
 }
 
+function findCustomMetricItemInTest(test, customTestType, metricName) {
+  const cmObj = test?.custom_metrics;
+  if (!cmObj || typeof cmObj !== 'object' || !metricName) return null;
+  const targetLower = String(metricName).trim().toLowerCase();
+  const candidates = [];
+  if (customTestType && Array.isArray(cmObj[customTestType])) {
+    candidates.push(cmObj[customTestType]);
+  }
+  Object.values(cmObj).forEach((list) => {
+    if (Array.isArray(list) && !candidates.includes(list)) candidates.push(list);
+  });
+  for (const list of candidates) {
+    const found = list.find(
+      (item) =>
+        item &&
+        !item.is_hidden &&
+        item.metric_name &&
+        String(item.metric_name).trim().toLowerCase() === targetLower
+    );
+    if (found) return found;
+  }
+  return null;
+}
+
+function findBilateralCustomMetricByKeywords(test, expectedKeys = [], keywords = []) {
+  const cmObj = test?.custom_metrics;
+  if (!cmObj || typeof cmObj !== 'object') return null;
+  for (const [groupKey, list] of Object.entries(cmObj)) {
+    const keyUpper = String(groupKey || '').toUpperCase();
+    if (
+      expectedKeys.length > 0 &&
+      !expectedKeys.some((k) => keyUpper.includes(String(k).toUpperCase()))
+    ) {
+      continue;
+    }
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      if (!item || item.is_hidden || !item.metric_name) continue;
+      const nameLower = String(item.metric_name).trim().toLowerCase();
+      if (!keywords.some((kw) => nameLower.includes(kw.toLowerCase()))) continue;
+      const sx = parseNum(item.metric_value_sx);
+      const dx = parseNum(item.metric_value_dx);
+      if (sx !== null || dx !== null) {
+        return {
+          sx,
+          dx,
+          unit: item.unit ? String(item.unit).trim() : '',
+          name: item.metric_name.trim()
+        };
+      }
+    }
+  }
+  return null;
+}
+
 export function extractParamFromSingleTest(
   test,
   paramId,
@@ -639,6 +862,37 @@ export function extractParamFromSingleTest(
   if (!test || typeof test !== 'object') return null;
   const bm = bodyMassKg > 0 ? bodyMassKg : 75;
   const resolvedParam = PARAM_LEGACY_ALIAS[paramId] || paramId;
+
+  const customParsed = parseCustomChartParamId(resolvedParam);
+  if (customParsed) {
+    if (expectedTestType) {
+      const allowedKeys = REPORT_CATEGORY_CUSTOM_KEYS[expectedTestType] || [];
+      if (allowedKeys.length > 0 && !allowedKeys.includes(customParsed.customTestType)) {
+        return null;
+      }
+    }
+    const item = findCustomMetricItemInTest(
+      test,
+      customParsed.customTestType,
+      customParsed.metricName
+    );
+    if (!item) return null;
+    const unit = item.unit ? String(item.unit).trim() : '';
+    const isBi = Boolean(
+      item.is_bilateral_lr ||
+        (item.metric_value_sx !== null && item.metric_value_sx !== undefined) ||
+        (item.metric_value_dx !== null && item.metric_value_dx !== undefined)
+    );
+    if (isBi) {
+      const l = parseNum(item.metric_value_sx);
+      const r = parseNum(item.metric_value_dx);
+      if (l === null && r === null) return null;
+      return { isDual: true, left: l, right: r, unit, decimals: 1, yMin: 0, yMax: 100 };
+    }
+    const singleVal = parseNum(item.metric_value);
+    if (singleVal === null) return null;
+    return { isDual: false, single: singleVal, unit, decimals: 1, yMin: 0, yMax: 100 };
+  }
 
   if (expectedTestType) {
     const ownerCat = REPORT_TEST_CATEGORIES.find((c) => c.id === expectedTestType);
@@ -681,6 +935,39 @@ export function extractParamFromSingleTest(
     }
 
     // --- TEST 2: DROP JUMP BILATERALE (DJ_BILATERALE) ---
+    case 'dj_ecc_impulse': {
+      let l = parseNum(
+        test.djEccImpulseSX ??
+          test.dj_ecc_impulse_sx ??
+          test.djBrakingImpulseSX ??
+          test.dj_braking_impulse_sx
+      );
+      let r = parseNum(
+        test.djEccImpulseDX ??
+          test.dj_ecc_impulse_dx ??
+          test.djBrakingImpulseDX ??
+          test.dj_braking_impulse_dx
+      );
+      if (l === null && r === null) {
+        const cmMatch = findBilateralCustomMetricByKeywords(
+          test,
+          ['RSI_DROP_JUMP', 'DJ_BILATERAL'],
+          ['eccentric impulse', 'impulso eccentrico', 'eccentric braking', 'eccentric decel', 'ecc impulse', 'braking impulse', 'frenata']
+        );
+        if (cmMatch) {
+          l = cmMatch.sx;
+          r = cmMatch.dx;
+        }
+      }
+      if (l !== null || r !== null) {
+        return { isDual: true, left: l, right: r, unit: 'N·s', decimals: 1, yMin: 0, yMax: 200 };
+      }
+      const singleImp = parseNum(test.djBrakingImpulse ?? test.dj_braking_impulse);
+      if (singleImp !== null) {
+        return { isDual: false, single: singleImp, unit: 'N·s', decimals: 1, yMin: 0, yMax: 250 };
+      }
+      return null;
+    }
     case 'dj_landing_force': {
       const l = parseNum(test.djLandingPeakSX ?? test.dj_landing_peak_sx);
       const r = parseNum(test.djLandingPeakDX ?? test.dj_landing_peak_dx);
@@ -928,7 +1215,7 @@ export function extractParamFromSingleTest(
 }
 
 export function hasRecordedDataForTestType(testTypeId, tests = [], bodyMassKg = 75) {
-  const cat = getTestCategoryById(testTypeId);
+  const cat = getDynamicCategory(testTypeId, tests);
   if (!Array.isArray(tests) || tests.length === 0) return false;
   return tests.some((t) =>
     cat.metrics.some((m) => extractParamFromSingleTest(t, m.id, bodyMassKg, testTypeId) !== null)
@@ -1122,7 +1409,7 @@ function resolveMultiMetricCardData(
       : ['quad_max_force_lr'];
 
   const perMetric = ids.map((pid, slotIdx) => {
-    const meta = getMetricMeta(expectedTestType, pid);
+    const meta = getMetricMeta(expectedTestType, pid, sortedTests);
     const resolved = resolveCardMetricData(
       pid,
       selectedTest,
@@ -1195,7 +1482,7 @@ function buildBalanceBarData(title, subtitle, leftVal, rightVal, unit, opSide = 
   const isTarget = lsiPct >= 90;
   const metricSuffix = isTarget
     ? `LSI: ${lsiPct.toFixed(1)}%`
-    : `Deficit ${opSide}: ${diffShare.toFixed(1)}%`;
+    : `LSI: ${lsiPct.toFixed(1)}% (Def. ${opSide}: ${diffShare.toFixed(1)}%)`;
 
   return {
     title,
@@ -1209,7 +1496,7 @@ function buildBalanceBarData(title, subtitle, leftVal, rightVal, unit, opSide = 
     lsiPct,
     isTarget,
     operatedSide: opSide,
-    summaryLabel: `SX ${sxShare.toFixed(1)}% | ${dxShare.toFixed(1)}% DX — ${metricSuffix}`
+    summaryLabel: `SX ${sxShare.toFixed(1)}% | ${dxShare.toFixed(1)}% DX • ${metricSuffix}`
   };
 }
 
@@ -1385,14 +1672,50 @@ function resolveLeftKpiItems(
       }
       case 'kpi_cmj_impulse_bars': {
         const { latest: latestEcc } = findLatestValid((t) => {
-          const sx = parseNum(t.eccBrakingSX ?? t.ecc_braking_sx ?? t.eccDecelSX ?? t.ecc_decel_sx);
-          const dx = parseNum(t.eccBrakingDX ?? t.ecc_braking_dx ?? t.eccDecelDX ?? t.ecc_decel_dx);
+          let sx = parseNum(
+            t.eccBrakingSX ??
+              t.ecc_braking_sx ??
+              t.eccDecelSX ??
+              t.ecc_decel_sx ??
+              t.eccentricBrakingSX ??
+              t.eccentric_braking_sx
+          );
+          let dx = parseNum(
+            t.eccBrakingDX ??
+              t.ecc_braking_dx ??
+              t.eccDecelDX ??
+              t.ecc_decel_dx ??
+              t.eccentricBrakingDX ??
+              t.eccentric_braking_dx
+          );
+          if (sx === null || dx === null) {
+            const cmEcc = findBilateralCustomMetricByKeywords(
+              t,
+              ['CMJ_BILATERALE', 'CMJ_BILATERAL'],
+              ['eccentric decel', 'eccentric braking', 'braking impulse', 'impulso frenata', 'impulso eccentrico', 'frenata']
+            );
+            if (cmEcc && cmEcc.sx !== null && cmEcc.dx !== null) {
+              sx = sx ?? cmEcc.sx;
+              dx = dx ?? cmEcc.dx;
+            }
+          }
           if (sx === null || dx === null) return null;
           return { sx, dx };
         });
         const { latest: latestConc } = findLatestValid((t) => {
-          const sx = parseNum(t.concImpulseSX ?? t.conc_impulse_sx);
-          const dx = parseNum(t.concImpulseDX ?? t.conc_impulse_dx);
+          let sx = parseNum(t.concImpulseSX ?? t.conc_impulse_sx);
+          let dx = parseNum(t.concImpulseDX ?? t.conc_impulse_dx);
+          if (sx === null || dx === null) {
+            const cmConc = findBilateralCustomMetricByKeywords(
+              t,
+              ['CMJ_BILATERALE', 'CMJ_BILATERAL'],
+              ['concentric impulse', 'impulso concentrico', 'spinta']
+            );
+            if (cmConc && cmConc.sx !== null && cmConc.dx !== null) {
+              sx = sx ?? cmConc.sx;
+              dx = dx ?? cmConc.dx;
+            }
+          }
           if (sx === null || dx === null) return null;
           return { sx, dx };
         });
@@ -1401,7 +1724,7 @@ function resolveLeftKpiItems(
           kind: 'impulse_balance',
           brakingBar: buildBalanceBarData(
             'Asimmetria Frenata',
-            'Eccentric Decel. Impulse',
+            'Eccentric Decel.',
             latestEcc?.sx ?? null,
             latestEcc?.dx ?? null,
             'N·s',
@@ -1409,7 +1732,7 @@ function resolveLeftKpiItems(
           ),
           propulsionBar: buildBalanceBarData(
             'Asimmetria Spinta',
-            'Concentric Impulse',
+            'Concentric Imp.',
             latestConc?.sx ?? null,
             latestConc?.dx ?? null,
             'N·s',
@@ -1509,6 +1832,47 @@ function resolveLeftKpiItems(
       }
 
       // --- DROP JUMP BIPODALICO ---
+      case 'kpi_dj_ecc_impulse_lsi': {
+        const { latest } = findLatestValid((t) => {
+          let sx = parseNum(
+            t.djEccImpulseSX ??
+              t.dj_ecc_impulse_sx ??
+              t.djBrakingImpulseSX ??
+              t.dj_braking_impulse_sx
+          );
+          let dx = parseNum(
+            t.djEccImpulseDX ??
+              t.dj_ecc_impulse_dx ??
+              t.djBrakingImpulseDX ??
+              t.dj_braking_impulse_dx
+          );
+          if (sx === null && dx === null) {
+            const cmEcc = findBilateralCustomMetricByKeywords(
+              t,
+              ['RSI_DROP_JUMP', 'DJ_BILATERAL'],
+              ['eccentric impulse', 'impulso eccentrico', 'eccentric braking', 'eccentric decel', 'ecc impulse', 'braking impulse', 'frenata']
+            );
+            if (cmEcc) {
+              sx = cmEcc.sx;
+              dx = cmEcc.dx;
+            }
+          }
+          if (sx === null && dx === null) return null;
+          return { sx, dx };
+        });
+        const lsi = latest ? calcClinicalLsiSummary(latest.sx, latest.dx, opSide) : null;
+        return {
+          id: kpiId,
+          kind: 'dual_compact',
+          label: 'Eccentric Impulse (N·s)',
+          unit: 'N·s',
+          decimals: 1,
+          sx: latest?.sx ?? null,
+          dx: latest?.dx ?? null,
+          lsi,
+          opSide
+        };
+      }
       case 'kpi_dj_landing_lsi': {
         const { latest } = findLatestValid((t) => {
           const sx = parseNum(t.djLandingPeakSX ?? t.dj_landing_peak_sx);
@@ -1684,8 +2048,75 @@ function resolveLeftKpiItems(
         };
       }
 
-      default:
+      default: {
+        const customKpi = parseCustomKpiId(kpiId);
+        if (customKpi) {
+          if (customKpi.mode === 'lr' || customKpi.mode === 'bar') {
+            let detectedUnit = '';
+            const { latest } = findLatestValid((t) => {
+              const item = findCustomMetricItemInTest(
+                t,
+                customKpi.customTestType,
+                customKpi.metricName
+              );
+              if (!item) return null;
+              if (item.unit) detectedUnit = String(item.unit).trim();
+              const sx = parseNum(item.metric_value_sx);
+              const dx = parseNum(item.metric_value_dx);
+              if (sx === null && dx === null) return null;
+              return { sx, dx };
+            });
+            if (customKpi.mode === 'bar') {
+              return {
+                id: kpiId,
+                kind: 'single_balance',
+                bar: buildBalanceBarData(
+                  customKpi.metricName,
+                  detectedUnit ? `(${detectedUnit})` : 'Bilanciamento L/R',
+                  latest?.sx ?? null,
+                  latest?.dx ?? null,
+                  detectedUnit,
+                  opSide
+                )
+              };
+            }
+            const lsi = latest ? calcClinicalLsiSummary(latest.sx, latest.dx, opSide) : null;
+            return {
+              id: kpiId,
+              kind: 'dual_compact',
+              label: detectedUnit ? `${customKpi.metricName} (${detectedUnit})` : customKpi.metricName,
+              unit: detectedUnit,
+              decimals: 1,
+              sx: latest?.sx ?? null,
+              dx: latest?.dx ?? null,
+              lsi,
+              opSide
+            };
+          }
+
+          let detectedUnit = '';
+          const { latest, prev } = findLatestValid((t) => {
+            const item = findCustomMetricItemInTest(
+              t,
+              customKpi.customTestType,
+              customKpi.metricName
+            );
+            if (!item) return null;
+            if (item.unit) detectedUnit = String(item.unit).trim();
+            return parseNum(item.metric_value);
+          });
+          return {
+            id: kpiId,
+            kind: 'scalar',
+            label: customKpi.metricName,
+            value: latest,
+            unit: detectedUnit,
+            decimals: 1,
+            delta: calcDeltaPct(latest, prev)
+          };
+        }
         return { id: kpiId, kind: 'scalar', label: kpiId, value: null, unit: '', decimals: 1 };
+      }
     }
   });
 }
@@ -1741,11 +2172,11 @@ function CardTrendChartSvg({ multiMetricData, metricData, operatedSide = 'DX' })
       !activeMetricsWithData.some((m) => m.isDual));
 
   const width = 280;
-  const height = 124;
+  const height = 128;
   const margin = {
-    top: 22,
-    right: showRightAxis ? 34 : 20,
-    left: 32,
+    top: 20,
+    right: 20,
+    left: 20,
     bottom: 26
   };
 
@@ -1772,15 +2203,15 @@ function CardTrendChartSvg({ multiMetricData, metricData, operatedSide = 'DX' })
 
   const lines = [];
   const axisRanges = [];
-  // Bande Y calibrate con spazio sicuro sopra e sotto per dy=-10 e dy=+16 senza mai toccare assi o date
+  // Due bande verticali strettamente disgiunte per evitare ogni collisione quando sono attive 2 metriche (es. CMJ Altezza + RSImod)
   const laneBounds = showRightAxis
     ? [
-        [0.12, 0.62],
-        [0.24, 0.72]
+        [0.1, 0.36],
+        [0.54, 0.8]
       ]
     : [
         [0.14, 0.72],
-        [0.2, 0.7]
+        [0.52, 0.82]
       ];
 
   metrics.slice(0, 2).forEach((m, metricSlotIdx) => {
@@ -1949,17 +2380,22 @@ function CardTrendChartSvg({ multiMetricData, metricData, operatedSide = 'DX' })
     });
   });
 
-  const minLabelY = 11;
+  const minLabelY = 12;
   const maxLabelY = height - margin.bottom - 3;
 
   ptsByXIdx.forEach((group) => {
     group.sort((a, b) => a.y - b.y || a.lIdx - b.lIdx);
     group.forEach((item, rank) => {
-      const pt = lines[item.lIdx].points[item.pIdx];
-      let targetDy = rank === 0 ? -10 : 16;
+      const lineObj = lines[item.lIdx];
+      const pt = lineObj.points[item.pIdx];
+      let targetDy = rank === 0 ? -9 : 14;
+      // Quando ci sono 2 metriche con assi Y separati (banda sup. vs banda inf.), mantiene sempre la sup. sopra e l'inf. sotto
+      if (showRightAxis && lines.length === 2 && group.length <= 2) {
+        targetDy = lineObj.yAxisId === 'left' ? -9 : 14;
+      }
       let targetDx = 0;
       if (rank >= 2) {
-        targetDy = rank % 2 === 0 ? -15 : 16;
+        targetDy = rank % 2 === 0 ? -14 : 15;
         targetDx = rank % 2 === 0 ? -10 : 10;
       }
       const clampedY = Math.max(minLabelY, Math.min(maxLabelY, pt.y + targetDy));
@@ -2014,96 +2450,26 @@ function CardTrendChartSvg({ multiMetricData, metricData, operatedSide = 'DX' })
           );
         })}
 
-        {/* Asse Y Sinistro (yAxisId="left") */}
+        {/* Asse Y Sinistro e Destro senza tick numerici (valori già mostrati sopra ogni punto) */}
         {leftAxis && (
-          <g className="font-mono">
-            <line
-              x1={margin.left}
-              y1={margin.top}
-              x2={margin.left}
-              y2={height - margin.bottom}
-              stroke="#cbd5e1"
-              strokeWidth="0.7"
-            />
-            {leftAxis.unit && (
-              <text
-                x={margin.left - 3}
-                y={10}
-                textAnchor="end"
-                fontSize="6"
-                fill={leftAxis.labelFill}
-                fontWeight="800"
-              >
-                {leftAxis.unit}
-              </text>
-            )}
-            <text
-              x={margin.left - 3}
-              y={leftAxis.topY + 2}
-              textAnchor="end"
-              fontSize="6.5"
-              fill={leftAxis.labelFill}
-              fontWeight="700"
-            >
-              {formatNum(leftAxis.max, leftAxis.decimals)}
-            </text>
-            <text
-              x={margin.left - 3}
-              y={leftAxis.botY + 2}
-              textAnchor="end"
-              fontSize="6.5"
-              fill={leftAxis.labelFill}
-              fontWeight="700"
-            >
-              {formatNum(leftAxis.min, leftAxis.decimals)}
-            </text>
-          </g>
+          <line
+            x1={margin.left}
+            y1={margin.top}
+            x2={margin.left}
+            y2={height - margin.bottom}
+            stroke="#cbd5e1"
+            strokeWidth="0.7"
+          />
         )}
-
-        {/* Asse Y Destro (yAxisId="right") */}
         {rightAxis && (
-          <g className="font-mono">
-            <line
-              x1={width - margin.right}
-              y1={margin.top}
-              x2={width - margin.right}
-              y2={height - margin.bottom}
-              stroke="#cbd5e1"
-              strokeWidth="0.7"
-            />
-            {rightAxis.unit && (
-              <text
-                x={width - margin.right + 3}
-                y={10}
-                textAnchor="start"
-                fontSize="6"
-                fill={rightAxis.labelFill}
-                fontWeight="800"
-              >
-                {rightAxis.unit}
-              </text>
-            )}
-            <text
-              x={width - margin.right + 3}
-              y={rightAxis.topY + 2}
-              textAnchor="start"
-              fontSize="6.5"
-              fill={rightAxis.labelFill}
-              fontWeight="700"
-            >
-              {formatNum(rightAxis.max, rightAxis.decimals)}
-            </text>
-            <text
-              x={width - margin.right + 3}
-              y={rightAxis.botY + 2}
-              textAnchor="start"
-              fontSize="6.5"
-              fill={rightAxis.labelFill}
-              fontWeight="700"
-            >
-              {formatNum(rightAxis.min, rightAxis.decimals)}
-            </text>
-          </g>
+          <line
+            x1={width - margin.right}
+            y1={margin.top}
+            x2={width - margin.right}
+            y2={height - margin.bottom}
+            stroke="#cbd5e1"
+            strokeWidth="0.7"
+          />
         )}
 
         {/* Linea Asse X & Tick Date (DD/MM) */}
@@ -2226,11 +2592,11 @@ function ForceDecksBalanceBarRow({ bar }) {
 
   return (
     <div className="space-y-0.5">
-      <div className="flex items-center justify-between gap-1 leading-none">
-        <span className="text-[6.6px] font-extrabold text-slate-800 print:text-black uppercase tracking-tight">
-          {bar.title}
-        </span>
-        <span className="text-[6px] font-medium text-slate-500 truncate">{bar.subtitle}</span>
+      <div className="text-[6.1px] font-extrabold text-slate-800 print:text-black uppercase tracking-tight leading-tight">
+        {bar.title}{' '}
+        {bar.subtitle && (
+          <span className="font-semibold text-slate-500 normal-case">({bar.subtitle})</span>
+        )}
       </div>
 
       {/* Barra orizzontale divergente L/R stile ForceDecks con tacca centrale 0% */}
@@ -2286,7 +2652,10 @@ function ValdMetricCard({
 }) {
   const activeTestType =
     card.testType || inferTestTypeFromParam(card.selectedParam, card.title);
-  const activeCategory = getTestCategoryById(activeTestType);
+  const activeCategory = useMemo(
+    () => getDynamicCategory(activeTestType, tests),
+    [activeTestType, tests]
+  );
   const opSide = operatedSide === 'SX' ? 'SX' : 'DX';
 
   const activeParams = useMemo(
@@ -2305,8 +2674,8 @@ function ValdMetricCard({
   );
 
   const anySupportsLimb = useMemo(
-    () => activeParams.some((pid) => getMetricMeta(activeTestType, pid)?.supportsLimb),
-    [activeTestType, activeParams]
+    () => activeParams.some((pid) => getMetricMeta(activeTestType, pid, tests)?.supportsLimb),
+    [activeTestType, activeParams, tests]
   );
 
   const activeLimbMode = anySupportsLimb
@@ -2520,7 +2889,7 @@ function ValdMetricCard({
 
             {/* SOTTOTITOLO PULITO SOLO STAMPA A4 */}
             <div className="hidden print-only-inline text-[6.8px] font-bold text-slate-600 print:text-slate-700 leading-tight">
-              Trend: {activeParams.map((pid) => getMetricMeta(activeTestType, pid)?.label || pid).join(' • ')}
+              Trend: {activeParams.map((pid) => getMetricMeta(activeTestType, pid, tests)?.label || pid).join(' • ')}
               {anySupportsLimb && activeLimbMode !== 'BOTH'
                 ? ` (${activeLimbMode === 'SX' ? 'Solo SX' : 'Solo DX'})`
                 : ''}
@@ -2593,8 +2962,8 @@ function ValdMetricCard({
                       : 'border-l-amber-500 bg-amber-50/40 print:bg-white'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-1 leading-none mb-0.5">
-                    <span className="text-[6.8px] font-extrabold uppercase tracking-tight text-slate-600 truncate">
+                  <div className="flex items-center justify-between gap-1 leading-tight mb-0.5">
+                    <span className="text-[6.1px] font-extrabold uppercase tracking-tight text-slate-600 leading-tight">
                       {item.label}
                     </span>
                     {item.delta && (
@@ -2637,7 +3006,7 @@ function ValdMetricCard({
                   key={item.id}
                   className="rounded-md border border-slate-200 border-l-[3px] border-l-slate-400 bg-slate-50/60 print:bg-white px-1.5 py-1 space-y-0.5"
                 >
-                  <div className="text-[6.8px] font-extrabold uppercase tracking-tight text-slate-600 truncate leading-none">
+                  <div className="text-[6.1px] font-extrabold uppercase tracking-tight text-slate-600 leading-tight">
                     {item.label}
                   </div>
                   <div className="flex items-center justify-between gap-1 text-[8px] leading-tight">
@@ -2658,14 +3027,25 @@ function ValdMetricCard({
                   </div>
                   {item.lsi && (
                     <div
-                      className={`text-[6.6px] font-extrabold border-t border-slate-200 pt-0.5 leading-tight ${
+                      className={`text-[6.4px] font-extrabold border-t border-slate-200 pt-0.5 leading-tight ${
                         item.lsi.isTargetReached ? 'text-sky-700' : 'text-amber-700'
                       } print:text-black`}
                     >
-                      LSI: {item.lsi.lsiFormatted} • Deficit {item.lsi.operatedSide}:{' '}
+                      LSI: {item.lsi.lsiFormatted} • Deficit arto operato {item.lsi.operatedSide}:{' '}
                       {item.lsi.deficitFormatted}
                     </div>
                   )}
+                </div>
+              );
+            }
+
+            if (item.kind === 'single_balance') {
+              return (
+                <div
+                  key={item.id}
+                  className="rounded-md border border-slate-200 bg-slate-50/60 print:bg-white px-1.5 py-1"
+                >
+                  <ForceDecksBalanceBarRow bar={item.bar} />
                 </div>
               );
             }
@@ -2688,7 +3068,7 @@ function ValdMetricCard({
                   key={item.id}
                   className="rounded-md border border-slate-200 border-l-[3px] border-l-emerald-600 bg-emerald-50/30 print:bg-white px-1.5 py-1 space-y-0.5"
                 >
-                  <div className="text-[6.8px] font-extrabold uppercase tracking-tight text-slate-600 truncate leading-none">
+                  <div className="text-[6.1px] font-extrabold uppercase tracking-tight text-slate-600 leading-tight">
                     {item.label}
                   </div>
                   <div className="flex items-center justify-between gap-1 flex-wrap leading-tight">
@@ -2717,7 +3097,7 @@ function ValdMetricCard({
                 key={item.id}
                 className="rounded-md border border-slate-200 border-l-[3px] border-l-sky-600 bg-sky-50/40 print:bg-white px-1.5 py-1"
               >
-                <div className="text-[6.8px] font-extrabold uppercase tracking-tight text-slate-600 truncate leading-none mb-0.5">
+                <div className="text-[6.1px] font-extrabold uppercase tracking-tight text-slate-600 leading-tight mb-0.5">
                   {item.label}
                 </div>
                 <div className="flex items-baseline justify-between gap-1 leading-tight">
@@ -2965,8 +3345,10 @@ function ReportChecklistBlock({
             <div
               key={item.id}
               className={`rounded-lg border px-2 py-1.5 space-y-0.5 ${
-                isMedical
-                  ? 'bg-amber-50/40 border-amber-200 print:bg-white print:border-slate-300'
+                isMedical && !item.checked
+                  ? 'bg-amber-50/90 border-amber-300 print:bg-amber-50 print:border-amber-400'
+                  : isMedical
+                  ? 'bg-emerald-50/60 border-emerald-300 print:bg-white print:border-slate-300'
                   : 'bg-sky-50/40 border-sky-200 print:bg-white print:border-slate-300'
               }`}
             >
@@ -2981,6 +3363,8 @@ function ReportChecklistBlock({
                     className={`w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0 transition-colors ${
                       item.checked
                         ? 'bg-emerald-600 border-emerald-600 text-white print:bg-emerald-700 print:border-emerald-700'
+                        : isMedical
+                        ? 'bg-white border-amber-500 print:border-amber-600'
                         : 'bg-white border-slate-400 print:border-slate-600'
                     }`}
                   >
@@ -2989,8 +3373,12 @@ function ReportChecklistBlock({
 
                   {item.tierLabel ? (
                     <div className="flex items-center gap-1 flex-wrap min-w-0">
-                      <span className="text-[8px] font-black text-slate-900 print:text-black leading-tight">
-                        {item.tierLabel}
+                      <span
+                        className={`text-[8px] font-black leading-tight ${
+                          isMedical && !item.checked ? 'text-amber-950' : 'text-slate-900'
+                        } print:text-black`}
+                      >
+                        {item.tierLabel} ({statusLabel})
                       </span>
                       <input
                         type="text"
@@ -2999,14 +3387,9 @@ function ReportChecklistBlock({
                         onChange={(e) =>
                           onUpdateItemMeta && onUpdateItemMeta(block.id, item.id, 'status', e.target.value)
                         }
-                        className={`text-[6.8px] font-extrabold px-1.5 py-0.2 rounded border focus:outline-none w-[95px] no-print ${statusPillClass}`}
-                        title="Stato modificabile"
+                        className={`text-[6.5px] font-extrabold px-1 py-0 rounded border focus:outline-none w-[86px] no-print ${statusPillClass}`}
+                        title="Modifica stato"
                       />
-                      <span
-                        className={`hidden print-only-inline text-[6.8px] font-extrabold px-1 py-0.2 rounded border ${statusPillClass}`}
-                      >
-                        ({statusLabel})
-                      </span>
                     </div>
                   ) : null}
                 </div>
@@ -3153,13 +3536,13 @@ function ReportWorkloadsBlock({
         <table className="w-full text-left border-collapse text-[8px]">
           <thead>
             <tr className="bg-slate-100 print:bg-slate-100 text-slate-700 print:text-black border-b border-slate-200 print:border-slate-300">
-              <th className="py-1 px-2 font-extrabold uppercase tracking-wider w-[36%]">
+              <th className="py-1 px-2 font-extrabold uppercase tracking-tight w-[34%]">
                 Esercizio
               </th>
-              <th className="py-1 px-2 font-extrabold uppercase tracking-wider w-[32%]">
+              <th className="py-1 px-2 font-extrabold uppercase tracking-tight whitespace-nowrap text-[7.3px] w-[34%]">
                 Serie × Reps ({opSide} Op. / {healthySide} Sano)
               </th>
-              <th className="py-1 px-2 font-extrabold uppercase tracking-wider">
+              <th className="py-1 px-2 font-extrabold uppercase tracking-tight whitespace-nowrap text-[7.3px]">
                 Carico ({opSide} Op. / {healthySide} Sano)
               </th>
               <th className="py-1 px-1 w-6 no-print print:hidden" />
@@ -3601,12 +3984,41 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [] }
           return;
         }
         if (b.type === 'final_comment') {
+          let content = b.content || DEFAULT_FINAL_COMMENT_TEXT;
+          const oldSecondSentence =
+            'Si attende il benestare clinico del Chirurgo Ortopedico alla prossima visita di controllo prima di introdurre cambi di direzione ad alta intensità, contrasti e progressioni sport-specifiche sul campo.';
+          if (content.includes(oldSecondSentence)) {
+            content = content.replace(oldSecondSentence, FINAL_COMMENT_SECOND_PARAGRAPH);
+          } else if (!content.includes('benestare clinico del Chirurgo Ortopedico')) {
+            content = content.trim()
+              ? `${content.trim()}\n${FINAL_COMMENT_SECOND_PARAGRAPH}`
+              : DEFAULT_FINAL_COMMENT_TEXT;
+          }
           cleaned.push({
             ...b,
             title:
               !b.title || b.title === 'Commento Finale & Conclusioni del Fisioterapista'
                 ? 'Commento Finale & Conclusioni del Team'
-                : stripNumericTitlePrefix(b.title)
+                : stripNumericTitlePrefix(b.title),
+            content
+          });
+          return;
+        }
+        if (b.type === 'checklist') {
+          const items = Array.isArray(b.items) ? [...b.items] : [];
+          const hasMedical = items.some(
+            (it) =>
+              it &&
+              (it.tier === 'medical' ||
+                /validazione medico-ortopedica/i.test(String(it.tierLabel || it.text || '')))
+          );
+          if (!hasMedical) {
+            items.unshift(createDefaultClinicalChecklistItems()[0]);
+          }
+          cleaned.push({
+            ...b,
+            title: b.title ? stripNumericTitlePrefix(b.title) : b.title,
+            items
           });
           return;
         }
@@ -3996,7 +4408,9 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [] }
           nextList = [...current, paramId];
         }
 
-        const anyLimb = nextList.some((pid) => getMetricMeta(activeType, pid)?.supportsLimb);
+        const anyLimb = nextList.some((pid) =>
+          getMetricMeta(activeType, pid, supabaseTests)?.supportsLimb
+        );
         return {
           ...b,
           selectedParam: nextList[0],
@@ -4638,7 +5052,7 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [] }
                       {isMetric && (() => {
                         const activeType =
                           block.testType || inferTestTypeFromParam(block.selectedParam, block.title);
-                        const cat = getTestCategoryById(activeType);
+                        const cat = getDynamicCategory(activeType, supabaseTests);
                         const activeParams = normalizeSelectedParamsForTestType(
                           activeType,
                           block.selectedParams,
@@ -4649,7 +5063,7 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [] }
                           block.leftKpis
                         );
                         const anyLimb = activeParams.some(
-                          (pid) => getMetricMeta(activeType, pid)?.supportsLimb
+                          (pid) => getMetricMeta(activeType, pid, supabaseTests)?.supportsLimb
                         );
                         const activeLimb = block.limbMode === 'SX' || block.limbMode === 'DX' ? block.limbMode : 'BOTH';
 

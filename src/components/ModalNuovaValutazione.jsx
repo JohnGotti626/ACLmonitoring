@@ -343,12 +343,19 @@ export default function ModalNuovaValutazione({
       const cloned = {};
       Object.entries(sessionObj.custom_metrics).forEach(([k, arr]) => {
         if (Array.isArray(arr)) {
-          cloned[normalizeTestTypeCode(k)] = arr.map(m => ({
-            metric_name: m.metric_name || '',
-            unit: m.unit || '',
-            metric_value: m.metric_value !== null && m.metric_value !== undefined ? String(m.metric_value) : '',
-            is_hidden: Boolean(m.is_hidden)
-          }));
+          cloned[normalizeTestTypeCode(k)] = arr.map(m => {
+            const sxStr = m.metric_value_sx !== null && m.metric_value_sx !== undefined ? String(m.metric_value_sx) : '';
+            const dxStr = m.metric_value_dx !== null && m.metric_value_dx !== undefined ? String(m.metric_value_dx) : '';
+            return {
+              metric_name: m.metric_name || '',
+              unit: m.unit || '',
+              is_bilateral_lr: Boolean(m.is_bilateral_lr || sxStr !== '' || dxStr !== ''),
+              metric_value: m.metric_value !== null && m.metric_value !== undefined ? String(m.metric_value) : '',
+              metric_value_sx: sxStr,
+              metric_value_dx: dxStr,
+              is_hidden: Boolean(m.is_hidden)
+            };
+          });
         }
       });
       setCustomMetricsByType(cloned);
@@ -415,7 +422,10 @@ export default function ModalNuovaValutazione({
               currentList.push({
                 metric_name: pm.metric_name,
                 unit: pm.unit || '',
+                is_bilateral_lr: Boolean(pm.is_bilateral_lr),
                 metric_value: '',
+                metric_value_sx: '',
+                metric_value_dx: '',
                 is_hidden: false,
                 isPreloadedFromHistory: true
               });
@@ -535,7 +545,10 @@ export default function ModalNuovaValutazione({
       list.push({
         metric_name: '',
         unit: '',
+        is_bilateral_lr: false,
         metric_value: '',
+        metric_value_sx: '',
+        metric_value_dx: '',
         is_hidden: false
       });
       setOpenSuggestionRowIdx(newIndex);
@@ -553,12 +566,15 @@ export default function ModalNuovaValutazione({
         if (vCount === visibleIdx) {
           const nextItem = { ...item, [field]: val };
           // Se digita o seleziona un nome che corrisponde a un suggerimento, auto-compila l'unità se vuota
-          if (field === 'metric_name' && !nextItem.unit) {
+          if (field === 'metric_name') {
             const matchedSug = globalMetricSuggestions.find(
               s => s.metric_name.toLowerCase() === String(val).trim().toLowerCase()
             );
-            if (matchedSug?.unit) {
+            if (matchedSug?.unit && !nextItem.unit) {
               nextItem.unit = matchedSug.unit;
+            }
+            if (matchedSug?.is_bilateral_lr) {
+              nextItem.is_bilateral_lr = true;
             }
           }
           return nextItem;
@@ -580,7 +596,8 @@ export default function ModalNuovaValutazione({
           return {
             ...item,
             metric_name: suggestion.metric_name,
-            unit: suggestion.unit || item.unit || ''
+            unit: suggestion.unit || item.unit || '',
+            is_bilateral_lr: Boolean(suggestion.is_bilateral_lr || item.is_bilateral_lr)
           };
         }
         return item;
@@ -601,7 +618,13 @@ export default function ModalNuovaValutazione({
           if (vCount === visibleIdx) {
             // Se aveva un nome già registrato, lo marca is_hidden = true per nasconderlo anche dallo storico
             if (item.metric_name && item.metric_name.trim() !== '') {
-              updated.push({ ...item, is_hidden: true, metric_value: null });
+              updated.push({
+                ...item,
+                is_hidden: true,
+                metric_value: null,
+                metric_value_sx: null,
+                metric_value_dx: null
+              });
             }
             continue;
           }
@@ -649,7 +672,12 @@ export default function ModalNuovaValutazione({
     const stdCount = moduleObj.fields.filter(f => parseVal(form[f]) !== null).length;
     const tType = normalizeTestTypeCode(moduleObj.testType || moduleObj.id);
     const custCount = (customMetricsByType[tType] || []).filter(
-      m => !m.is_hidden && m.metric_name?.trim() && parseVal(m.metric_value, true) !== null
+      m =>
+        !m.is_hidden &&
+        m.metric_name?.trim() &&
+        (m.is_bilateral_lr
+          ? parseVal(m.metric_value_sx, true) !== null || parseVal(m.metric_value_dx, true) !== null
+          : parseVal(m.metric_value, true) !== null)
     ).length;
     return stdCount + custCount;
   };
@@ -686,12 +714,20 @@ export default function ModalNuovaValutazione({
       if (!Array.isArray(list)) return;
       const cleanItems = list
         .filter(m => m && typeof m.metric_name === 'string' && m.metric_name.trim() !== '')
-        .map(m => ({
-          metric_name: m.metric_name.trim(),
-          unit: m.unit ? m.unit.trim() : '',
-          metric_value: parseVal(m.metric_value, true),
-          is_hidden: Boolean(m.is_hidden)
-        }));
+        .map(m => {
+          const sxVal = parseVal(m.metric_value_sx, true);
+          const dxVal = parseVal(m.metric_value_dx, true);
+          const isBi = Boolean(m.is_bilateral_lr || sxVal !== null || dxVal !== null);
+          return {
+            metric_name: m.metric_name.trim(),
+            unit: m.unit ? m.unit.trim() : '',
+            is_bilateral_lr: isBi,
+            metric_value: isBi ? null : parseVal(m.metric_value, true),
+            metric_value_sx: isBi ? sxVal : null,
+            metric_value_dx: isBi ? dxVal : null,
+            is_hidden: Boolean(m.is_hidden)
+          };
+        });
       if (cleanItems.length > 0) {
         sanitizedCustomMap[normalizeTestTypeCode(tType)] = cleanItems;
       }
@@ -1715,116 +1751,202 @@ export default function ModalNuovaValutazione({
                       return s.metric_name.toLowerCase().includes(mRow.metric_name.toLowerCase());
                     });
 
+                    const isBilateralLR = Boolean(mRow.is_bilateral_lr);
+                    const liveLsi = isBilateralLR
+                      ? computeLSI(mRow.metric_value_sx, mRow.metric_value_dx)
+                      : null;
+                    const liveDeficit =
+                      liveLsi !== null ? parseFloat((liveLsi - 100).toFixed(1)) : null;
+
                     return (
                       <div
                         key={`${activeTestType}-cm-${idx}`}
-                        className="p-3 rounded-xl bg-slate-50 border border-slate-300/60 shadow-none grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end relative"
+                        className="p-3 rounded-xl bg-slate-50 border border-slate-300/60 shadow-none space-y-2.5 relative"
                       >
-                        {/* Nome Metrica + Menu a tendina/autocompletamento */}
-                        <div className="sm:col-span-6 relative">
-                          <div className="flex items-center justify-between mb-1">
-                            <label className="text-[10px] font-bold text-slate-600 uppercase tracking-wider">
-                              Nome Metrica (Scegli o Digita Nuova)
-                            </label>
-                            {mRow.isPreloadedFromHistory && (
-                              <span className="text-[9.5px] font-bold text-emerald-900 bg-emerald-100/80 border border-emerald-300/50 px-1.5 py-0.2 rounded">
-                                Storico Paziente
-                              </span>
+                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+                          {/* Nome Metrica + Menu a tendina/autocompletamento */}
+                          <div className="sm:col-span-6 relative">
+                            <div className="flex items-center justify-between mb-1">
+                              <label className="text-[10px] font-bold text-slate-600 uppercase tracking-wider">
+                                Nome Metrica (Scegli o Digita Nuova)
+                              </label>
+                              {mRow.isPreloadedFromHistory && (
+                                <span className="text-[9.5px] font-bold text-emerald-900 bg-emerald-100/80 border border-emerald-300/50 px-1.5 py-0.2 rounded">
+                                  Storico Paziente
+                                </span>
+                              )}
+                            </div>
+                            <div className="relative flex items-center">
+                              <input
+                                type="text"
+                                value={mRow.metric_name}
+                                onFocus={() => setOpenSuggestionRowIdx(idx)}
+                                onChange={(e) => {
+                                  handleUpdateCustomMetricRow(idx, 'metric_name', e.target.value);
+                                  setOpenSuggestionRowIdx(idx);
+                                }}
+                                placeholder="es. Eccentric Impulse / Angolo Flessione"
+                                className="w-full bg-slate-100 border border-slate-300/60 rounded-xl py-2 pl-3 pr-8 text-xs text-slate-800 font-bold focus:border-slate-500 focus:bg-slate-50 focus:outline-none"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => setOpenSuggestionRowIdx(openSuggestionRowIdx === idx ? -1 : idx)}
+                                className="absolute right-2 p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                                title="Mostra suggerimenti per questo test"
+                              >
+                                <ChevronDown className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+
+                            {/* Dropdown Suggerimenti da `custom_metric_definitions` */}
+                            {openSuggestionRowIdx === idx && filteredSuggestions.length > 0 && (
+                              <div className="absolute left-0 right-0 top-full mt-1 z-40 bg-slate-50 border border-slate-300/60 rounded-xl shadow-none max-h-44 overflow-y-auto divide-y divide-slate-200">
+                                <div className="px-3 py-1.5 bg-slate-100 text-[10px] font-bold text-slate-600 uppercase tracking-wider flex items-center justify-between">
+                                  <span>Suggerimenti Team ({activeTestType})</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setOpenSuggestionRowIdx(-1)}
+                                    className="text-slate-500 hover:text-slate-800"
+                                  >
+                                    Chiudi
+                                  </button>
+                                </div>
+                                {filteredSuggestions.map((sug, sIdx) => (
+                                  <button
+                                    key={`${sug.metric_name}-${sIdx}`}
+                                    type="button"
+                                    onClick={() => handleSelectSuggestion(idx, sug)}
+                                    className="w-full px-3 py-2 text-left text-xs hover:bg-slate-200/50 flex items-center justify-between transition-colors cursor-pointer"
+                                  >
+                                    <span className="font-bold text-slate-800">
+                                      {sug.metric_name}
+                                      {sug.is_bilateral_lr && (
+                                        <span className="ml-1.5 text-[9px] font-extrabold text-sky-800 bg-sky-100 px-1 py-0.2 rounded">
+                                          DX/SX
+                                        </span>
+                                      )}
+                                    </span>
+                                    {sug.unit && (
+                                      <span className="text-[10px] font-mono text-emerald-900 bg-emerald-100/80 border border-emerald-300/50 px-1.5 py-0.5 rounded">
+                                        {sug.unit}
+                                      </span>
+                                    )}
+                                  </button>
+                                ))}
+                              </div>
                             )}
                           </div>
-                          <div className="relative flex items-center">
+
+                          {/* Unità di Misura */}
+                          <div className="sm:col-span-2">
+                            <label className="block text-[10px] font-bold text-slate-600 uppercase tracking-wider mb-1">
+                              Unità
+                            </label>
                             <input
                               type="text"
-                              value={mRow.metric_name}
-                              onFocus={() => setOpenSuggestionRowIdx(idx)}
-                              onChange={(e) => {
-                                handleUpdateCustomMetricRow(idx, 'metric_name', e.target.value);
-                                setOpenSuggestionRowIdx(idx);
-                              }}
-                              placeholder="es. Angolo Flessione Ginocchio"
-                              className="w-full bg-slate-100 border border-slate-300/60 rounded-xl py-2 pl-3 pr-8 text-xs text-slate-800 font-bold focus:border-slate-500 focus:bg-slate-50 focus:outline-none"
+                              value={mRow.unit}
+                              onChange={(e) => handleUpdateCustomMetricRow(idx, 'unit', e.target.value)}
+                              placeholder="es. N·s, gradi"
+                              className="w-full bg-slate-100 border border-slate-300/60 rounded-xl p-2 text-xs text-slate-800 font-mono font-bold focus:border-slate-500 focus:bg-slate-50 focus:outline-none"
                             />
-                            <button
-                              type="button"
-                              onClick={() => setOpenSuggestionRowIdx(openSuggestionRowIdx === idx ? -1 : idx)}
-                              className="absolute right-2 p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
-                              title="Mostra suggerimenti per questo test"
-                            >
-                              <ChevronDown className="w-3.5 h-3.5" />
-                            </button>
                           </div>
 
-                          {/* Dropdown Suggerimenti da `custom_metric_definitions` */}
-                          {openSuggestionRowIdx === idx && filteredSuggestions.length > 0 && (
-                            <div className="absolute left-0 right-0 top-full mt-1 z-40 bg-slate-50 border border-slate-300/60 rounded-xl shadow-none max-h-44 overflow-y-auto divide-y divide-slate-200">
-                              <div className="px-3 py-1.5 bg-slate-100 text-[10px] font-bold text-slate-600 uppercase tracking-wider flex items-center justify-between">
-                                <span>Suggerimenti Team ({activeTestType})</span>
-                                <button
-                                  type="button"
-                                  onClick={() => setOpenSuggestionRowIdx(-1)}
-                                  className="text-slate-500 hover:text-slate-800"
-                                >
-                                  Chiudi
-                                </button>
-                              </div>
-                              {filteredSuggestions.map((sug, sIdx) => (
-                                <button
-                                  key={`${sug.metric_name}-${sIdx}`}
-                                  type="button"
-                                  onClick={() => handleSelectSuggestion(idx, sug)}
-                                  className="w-full px-3 py-2 text-left text-xs hover:bg-slate-200/50 flex items-center justify-between transition-colors cursor-pointer"
-                                >
-                                  <span className="font-bold text-slate-800">{sug.metric_name}</span>
-                                  {sug.unit && (
-                                    <span className="text-[10px] font-mono text-emerald-900 bg-emerald-100/80 border border-emerald-300/50 px-1.5 py-0.5 rounded">
-                                      {sug.unit}
-                                    </span>
-                                  )}
-                                </button>
-                              ))}
+                          {/* Valore Misurato Singolo (se NON lateralizzata DX vs SX) */}
+                          {!isBilateralLR ? (
+                            <div className="sm:col-span-3">
+                              <label className="block text-[10px] font-bold text-slate-600 uppercase tracking-wider mb-1">
+                                Valore Misurato
+                              </label>
+                              <input
+                                type="number"
+                                step="any"
+                                value={mRow.metric_value}
+                                onChange={(e) => handleUpdateCustomMetricRow(idx, 'metric_value', e.target.value)}
+                                placeholder="Non testato (null)"
+                                className="w-full bg-slate-100 border border-slate-300/60 rounded-xl p-2 text-xs text-slate-800 font-mono font-bold focus:border-slate-500 focus:bg-slate-50 focus:outline-none"
+                              />
+                            </div>
+                          ) : (
+                            <div className="sm:col-span-3 flex items-center justify-end gap-1.5 flex-wrap pb-1">
+                              <span
+                                className={`text-[10px] font-mono font-bold px-2 py-1 rounded-lg border ${
+                                  liveLsi !== null && liveLsi >= 90
+                                    ? 'bg-sky-50 text-sky-800 border-sky-300'
+                                    : liveLsi !== null
+                                    ? 'bg-amber-50 text-amber-800 border-amber-300'
+                                    : 'bg-slate-100 text-slate-500 border-slate-300'
+                                }`}
+                              >
+                                {liveLsi !== null
+                                  ? `LSI: ${liveLsi}% (Def. ${liveDeficit > 0 ? `+${liveDeficit}` : liveDeficit}%)`
+                                  : 'LSI: N/D'}
+                              </span>
                             </div>
                           )}
+
+                          {/* Pulsante Elimina / Nascondi Metrica */}
+                          <div className="sm:col-span-1 flex justify-end">
+                            <button
+                              type="button"
+                              onClick={() => handleHideOrRemoveCustomMetric(idx, mRow)}
+                              title="Elimina o nascondi questa metrica personalizzata dalla tabella del paziente"
+                              className="p-2 rounded-xl bg-rose-100/80 hover:bg-rose-200/70 text-rose-900 border border-rose-300/50 transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
                         </div>
 
-                        {/* Unità di Misura */}
-                        <div className="sm:col-span-2">
-                          <label className="block text-[10px] font-bold text-slate-600 uppercase tracking-wider mb-1">
-                            Unità
+                        {/* Toggle Lateralizzazione + Input Separati SX / DX */}
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-slate-200/80">
+                          <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={isBilateralLR}
+                              onChange={(e) =>
+                                handleUpdateCustomMetricRow(idx, 'is_bilateral_lr', e.target.checked)
+                              }
+                              className="w-4 h-4 accent-sky-600 rounded cursor-pointer"
+                            />
+                            <span className="text-[11px] font-bold text-slate-700">
+                              Valori separati Destra / Sinistra (DX vs SX)
+                            </span>
                           </label>
-                          <input
-                            type="text"
-                            value={mRow.unit}
-                            onChange={(e) => handleUpdateCustomMetricRow(idx, 'unit', e.target.value)}
-                            placeholder="es. gradi, N/m"
-                            className="w-full bg-slate-100 border border-slate-300/60 rounded-xl p-2 text-xs text-slate-800 font-mono font-bold focus:border-slate-500 focus:bg-slate-50 focus:outline-none"
-                          />
-                        </div>
 
-                        {/* Valore Misurato */}
-                        <div className="sm:col-span-3">
-                          <label className="block text-[10px] font-bold text-slate-600 uppercase tracking-wider mb-1">
-                            Valore Misurato
-                          </label>
-                          <input
-                            type="number"
-                            step="any"
-                            value={mRow.metric_value}
-                            onChange={(e) => handleUpdateCustomMetricRow(idx, 'metric_value', e.target.value)}
-                            placeholder="Non testato (null)"
-                            className="w-full bg-slate-100 border border-slate-300/60 rounded-xl p-2 text-xs text-slate-800 font-mono font-bold focus:border-slate-500 focus:bg-slate-50 focus:outline-none"
-                          />
-                        </div>
-
-                        {/* Pulsante Elimina / Nascondi Metrica */}
-                        <div className="sm:col-span-1 flex justify-end">
-                          <button
-                            type="button"
-                            onClick={() => handleHideOrRemoveCustomMetric(idx, mRow)}
-                            title="Elimina o nascondi questa metrica personalizzata dalla tabella del paziente"
-                            className="p-2 rounded-xl bg-rose-100/80 hover:bg-rose-200/70 text-rose-900 border border-rose-300/50 transition-colors cursor-pointer"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                          {isBilateralLR && (
+                            <div className="grid grid-cols-2 gap-2.5 flex-1 sm:max-w-md">
+                              <div>
+                                <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
+                                  Sinistro (SX) {opKnee === 'SX' ? '• Operato' : '• Sano'}
+                                </label>
+                                <input
+                                  type="number"
+                                  step="any"
+                                  value={mRow.metric_value_sx ?? ''}
+                                  onChange={(e) =>
+                                    handleUpdateCustomMetricRow(idx, 'metric_value_sx', e.target.value)
+                                  }
+                                  placeholder={`SX ${mRow.unit ? `(${mRow.unit})` : ''}`}
+                                  className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 font-mono font-bold focus:border-sky-500 focus:outline-none"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
+                                  Destro (DX) {opKnee === 'DX' ? '• Operato' : '• Sano'}
+                                </label>
+                                <input
+                                  type="number"
+                                  step="any"
+                                  value={mRow.metric_value_dx ?? ''}
+                                  onChange={(e) =>
+                                    handleUpdateCustomMetricRow(idx, 'metric_value_dx', e.target.value)
+                                  }
+                                  placeholder={`DX ${mRow.unit ? `(${mRow.unit})` : ''}`}
+                                  className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 font-mono font-bold focus:border-sky-500 focus:outline-none"
+                                />
+                              </div>
+                            </div>
+                          )}
                         </div>
                       </div>
                     );
