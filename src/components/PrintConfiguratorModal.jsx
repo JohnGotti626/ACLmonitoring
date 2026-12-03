@@ -562,13 +562,15 @@ const parseNum = (val) => {
   if (val === null || val === undefined || val === '' || val === '-') return null;
   const cleaned = String(val).replace('%', '').replace(',', '.').trim();
   const n = Number(cleaned);
-  return isNaN(n) || n <= 0 ? null : n;
+  return !Number.isFinite(n) || n <= 0 ? null : n;
 };
 
 const formatNum = (val, decimals = 1) => {
-  if (val === null || val === undefined || isNaN(val)) return 'N/D';
-  if (decimals === 0) return String(Math.round(val));
-  return Number(val).toFixed(decimals);
+  if (val === null || val === undefined) return 'N/D';
+  const n = Number(val);
+  if (!Number.isFinite(n)) return 'N/D';
+  if (decimals === 0) return String(Math.round(n));
+  return n.toFixed(decimals);
 };
 
 const calcDeltaPct = (curr, prev) => {
@@ -1175,6 +1177,8 @@ function buildBalanceBarData(title, subtitle, leftVal, rightVal, unit, opSide = 
     rightVal === null ||
     leftVal === undefined ||
     rightVal === undefined ||
+    !Number.isFinite(Number(leftVal)) ||
+    !Number.isFinite(Number(rightVal)) ||
     leftVal + rightVal <= 0
   ) {
     return { title, subtitle, hasData: false };
@@ -1395,7 +1399,7 @@ function resolveLeftKpiItems(
         return {
           id: kpiId,
           kind: 'impulse_balance',
-          brakingBar: buildBalanceBar(
+          brakingBar: buildBalanceBarData(
             'Asimmetria Frenata',
             'Eccentric Decel. Impulse',
             latestEcc?.sx ?? null,
@@ -1403,7 +1407,7 @@ function resolveLeftKpiItems(
             'N·s',
             opSide
           ),
-          propulsionBar: buildBalanceBar(
+          propulsionBar: buildBalanceBarData(
             'Asimmetria Spinta',
             'Concentric Impulse',
             latestConc?.sx ?? null,
@@ -3342,7 +3346,85 @@ function ReportWorkloadsBlock({
 // ============================================================================
 // 6. COMPONENTE PRINCIPALE: CONFIGURATORE REPORT STAMPA VALD / FORCEDECKS A4
 // ============================================================================
-export default function PrintConfiguratorModal({ isOpen, onClose, patient, patients = [] }) {
+class ReportErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false, errorMessage: '', retryKey: 0 };
+  }
+
+  static getDerivedStateFromError(error) {
+    return {
+      hasError: true,
+      errorMessage: error?.message || 'Errore imprevisto nella generazione del report A4.'
+    };
+  }
+
+  componentDidUpdate(prevProps) {
+    if (!prevProps.isOpen && this.props.isOpen && this.state.hasError) {
+      this.setState({ hasError: false, errorMessage: '' });
+    }
+  }
+
+  componentDidCatch(error, info) {
+    console.error('ReportA4 Render Error:', error, info);
+  }
+
+  handleResetAndRetry = () => {
+    try {
+      if (this.props.patientId) {
+        localStorage.removeItem(`acl_report_blocks_v5_${this.props.patientId}`);
+      }
+    } catch (_) {}
+    this.setState((prev) => ({
+      hasError: false,
+      errorMessage: '',
+      retryKey: prev.retryKey + 1
+    }));
+  };
+
+  render() {
+    if (this.state.hasError && this.props.isOpen) {
+      const fallbackUi = (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-sm font-sans">
+          <div className="w-full max-w-md bg-white border border-rose-200 rounded-2xl p-6 shadow-2xl space-y-4 text-slate-900">
+            <div className="space-y-1">
+              <h3 className="text-base font-black text-rose-700">
+                Errore durante la generazione del Report A4
+              </h3>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Si è verificato un problema nel rendering di una scheda del report:{' '}
+                <span className="font-mono text-rose-600">{this.state.errorMessage}</span>
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200">
+              <button
+                type="button"
+                onClick={this.handleResetAndRetry}
+                className="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-extrabold cursor-pointer"
+              >
+                Ripristina Layout & Riprova
+              </button>
+              <button
+                type="button"
+                onClick={() => this.props.onClose && this.props.onClose()}
+                className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold cursor-pointer"
+              >
+                Chiudi
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+      return typeof document !== 'undefined'
+        ? createPortal(fallbackUi, document.body)
+        : fallbackUi;
+    }
+
+    return <React.Fragment key={this.state.retryKey}>{this.props.children}</React.Fragment>;
+  }
+}
+
+function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [] }) {
   const activePatients =
     patients && patients.length > 0
       ? patients.filter(
@@ -3472,6 +3554,7 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
       let seenCmj = false;
       const cleaned = [];
       rawList.forEach((b) => {
+        if (!b || typeof b !== 'object') return;
         if (b.type === 'metric') {
           const matchDefault = DEFAULT_REPORT_CARDS.find((d) => d.id === b.id);
           const inferredType =
@@ -5287,4 +5370,16 @@ export default function PrintConfiguratorModal({ isOpen, onClose, patient, patie
   return typeof document !== 'undefined'
     ? createPortal(modalContent, document.body)
     : modalContent;
+}
+
+export default function PrintConfiguratorModal(props) {
+  return (
+    <ReportErrorBoundary
+      isOpen={props.isOpen}
+      onClose={props.onClose}
+      patientId={props.patient?.id}
+    >
+      <PrintConfiguratorModalInner {...props} />
+    </ReportErrorBoundary>
+  );
 }
