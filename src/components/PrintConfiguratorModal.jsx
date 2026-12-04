@@ -3953,7 +3953,83 @@ class ReportErrorBoundary extends React.Component {
   }
 }
 
-function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [] }) {
+const REPORT_CONFIG_MAP_KEY = 'acl_report_config_by_athlete_v1';
+
+function readReportConfigStore() {
+  try {
+    const raw = localStorage.getItem(REPORT_CONFIG_MAP_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function readAthleteReportConfig(athleteId) {
+  if (!athleteId) return null;
+  const store = readReportConfigStore();
+  const entry = store[String(athleteId)];
+  return entry && typeof entry === 'object' ? entry : null;
+}
+
+function writeAthleteReportConfig(athleteId, partialEntry) {
+  if (!athleteId || !partialEntry || typeof partialEntry !== 'object') return;
+  const pid = String(athleteId);
+  try {
+    const store = readReportConfigStore();
+    const prev = store[pid] && typeof store[pid] === 'object' ? store[pid] : {};
+    const nextEntry = {
+      ...prev,
+      ...partialEntry,
+      updatedAt: new Date().toISOString()
+    };
+    store[pid] = nextEntry;
+    localStorage.setItem(REPORT_CONFIG_MAP_KEY, JSON.stringify(store));
+    if (Array.isArray(nextEntry.reportBlocks)) {
+      localStorage.setItem(`acl_report_blocks_v5_${pid}`, JSON.stringify(nextEntry.reportBlocks));
+      const finalBlock = nextEntry.reportBlocks.find((b) => b?.type === 'final_comment');
+      if (finalBlock) {
+        localStorage.setItem(`acl_report_notes_${pid}`, finalBlock.content || '');
+      }
+    }
+    if (nextEntry.headerMeta && typeof nextEntry.headerMeta === 'object') {
+      localStorage.setItem(`acl_report_header_meta_v1_${pid}`, JSON.stringify(nextEntry.headerMeta));
+    }
+  } catch (e) {
+    console.warn('Errore salvataggio reportConfig locale:', e);
+  }
+}
+
+function deleteAthleteReportConfig(athleteId) {
+  if (!athleteId) return;
+  const pid = String(athleteId);
+  try {
+    const store = readReportConfigStore();
+    if (pid in store) {
+      delete store[pid];
+      localStorage.setItem(REPORT_CONFIG_MAP_KEY, JSON.stringify(store));
+    }
+    localStorage.removeItem(`acl_report_blocks_v5_${pid}`);
+    localStorage.removeItem(`acl_report_blocks_v4_${pid}`);
+    localStorage.removeItem(`acl_report_header_meta_v1_${pid}`);
+    localStorage.removeItem(`acl_report_notes_${pid}`);
+  } catch (e) {
+    console.warn('Errore pulizia reportConfig locale:', e);
+  }
+}
+
+function formatSavedTimeHHMM(date = new Date()) {
+  try {
+    return date.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+  } catch (_) {
+    const hh = String(date.getHours()).padStart(2, '0');
+    const mm = String(date.getMinutes()).padStart(2, '0');
+    return `${hh}:${mm}`;
+  }
+}
+
+function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [], onPatientReportSaved }) {
   const activePatients =
     patients && patients.length > 0
       ? patients.filter(
@@ -3976,9 +4052,11 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [] }
   const [supabaseTests, setSupabaseTests] = useState([]);
   const [isLoadingTests, setIsLoadingTests] = useState(false);
 
-  // Stato salvataggio note su Supabase
+  // Stato salvataggio report su Supabase & localStorage
   const [isSavingNotes, setIsSavingNotes] = useState(false);
   const [notesSavedToast, setNotesSavedToast] = useState(false);
+  const [lastSavedTimeLabel, setLastSavedTimeLabel] = useState('');
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
 
   // Stato IKDC & Citazioni Scientifiche Modificabili
   const [ikdcScore, setIkdcScore] = useState('');
@@ -4030,87 +4108,199 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [] }
     (patient?.nome ? patient : activePatients[0]);
 
   const templateSyncTimerRef = useRef(null);
+  const toastTimerRef = useRef(null);
+  const latestReportBlocksRef = useRef(reportBlocks);
+  const latestHeaderMetaRef = useRef(headerMeta);
+  const latestPatientObjRef = useRef(activePatientObj);
+  const pendingCloudSyncRef = useRef(null);
 
-  const syncReportTemplateToSupabase = async (blocksToSave, metaToSave) => {
-    const pid = activePatientObj?.id;
+  useEffect(() => {
+    latestReportBlocksRef.current = reportBlocks;
+  }, [reportBlocks]);
+
+  useEffect(() => {
+    latestHeaderMetaRef.current = headerMeta;
+  }, [headerMeta]);
+
+  useEffect(() => {
+    latestPatientObjRef.current = activePatientObj;
+  }, [activePatientObj]);
+
+  const buildBaseHeaderMeta = (patObj) => ({
+    pesoKg: String(parseNum(patObj?.peso_kg ?? patObj?.peso) || 75),
+    tipoInnesto: patObj?.tipo_innesto || 'STG - Semitendinoso/Gracile',
+    dataIntervento: patObj?.data_intervento || '',
+    latoLesione: patObj?.lato_lesione || patObj?.injured_side || 'Dx',
+    sport: patObj?.sport || ''
+  });
+
+  const flushReportConfigToCloud = async (pidInput, blocksToSave, metaToSave, showToast = false) => {
+    const pid = pidInput || latestPatientObjRef.current?.id;
+    if (!pid) return;
+    const finalBlocks = Array.isArray(blocksToSave) ? blocksToSave : latestReportBlocksRef.current;
+    const finalMeta = metaToSave || latestHeaderMetaRef.current;
+    const finalBlock = finalBlocks.find((b) => b?.type === 'final_comment');
+    const noteTextToSave = finalBlock ? (finalBlock.content ?? '') : '';
+    const templatePayload = {
+      reportBlocks: finalBlocks,
+      headerMeta: finalMeta,
+      updatedAt: new Date().toISOString()
+    };
+
+    const dbPatch = { note_operative: noteTextToSave };
+    if (finalMeta?.tipoInnesto) dbPatch.tipo_innesto = finalMeta.tipoInnesto;
+    if (finalMeta?.dataIntervento !== undefined) dbPatch.data_intervento = finalMeta.dataIntervento || null;
+    if (finalMeta?.latoLesione) dbPatch.lato_lesione = finalMeta.latoLesione;
+    if (finalMeta?.sport !== undefined) dbPatch.sport = finalMeta.sport || '';
+
+    if (typeof onPatientReportSaved === 'function') {
+      onPatientReportSaved(pid, {
+        ...dbPatch,
+        custom_metrics_template: templatePayload
+      });
+    }
+
     const isUuid =
       typeof pid === 'string' &&
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(pid);
-    if (!isSupabaseConfigured || !supabase || !isUuid) return;
-    try {
-      await supabase
-        .from('pazienti')
-        .update({
-          custom_metrics_template: {
-            reportBlocks: Array.isArray(blocksToSave) ? blocksToSave : reportBlocks,
-            headerMeta: metaToSave || headerMeta
-          }
-        })
-        .eq('id', pid);
-    } catch (_) {
-      // Colonna opzionale: ignora silenziosamente se non presente nello schema
+    if (isSupabaseConfigured && supabase && isUuid) {
+      try {
+        await supabase.from('pazienti').update(dbPatch).eq('id', pid);
+      } catch (err) {
+        console.warn('Info aggiornamento campi clinici paziente:', err);
+      }
+      try {
+        await supabase
+          .from('pazienti')
+          .update({ custom_metrics_template: templatePayload })
+          .eq('id', pid);
+      } catch (_) {
+        // Colonna opzionale: ignora silenziosamente se non presente nello schema
+      }
+    }
+
+    const savedAt = formatSavedTimeHHMM();
+    setLastSavedTimeLabel(savedAt);
+    if (showToast) {
+      setNotesSavedToast(true);
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = setTimeout(() => setNotesSavedToast(false), 3000);
     }
   };
 
-  const scheduleReportTemplateSync = (blocksToSave, metaToSave) => {
+  const scheduleAutoSave = (pidInput, blocksToSave, metaToSave) => {
+    const pid = pidInput || latestPatientObjRef.current?.id;
+    if (!pid) return;
+    const snapshotBlocks = Array.isArray(blocksToSave) ? blocksToSave : latestReportBlocksRef.current;
+    const snapshotMeta = metaToSave || latestHeaderMetaRef.current;
+
+    writeAthleteReportConfig(pid, {
+      reportBlocks: snapshotBlocks,
+      headerMeta: snapshotMeta
+    });
+
+    pendingCloudSyncRef.current = {
+      pid,
+      blocks: snapshotBlocks,
+      meta: snapshotMeta
+    };
+
     if (templateSyncTimerRef.current) clearTimeout(templateSyncTimerRef.current);
     templateSyncTimerRef.current = setTimeout(() => {
-      syncReportTemplateToSupabase(blocksToSave, metaToSave);
-    }, 900);
+      const pending = pendingCloudSyncRef.current;
+      pendingCloudSyncRef.current = null;
+      if (pending) {
+        flushReportConfigToCloud(pending.pid, pending.blocks, pending.meta, false);
+      }
+    }, 300);
   };
 
-  // Inizializza e carica da localStorage (con fallback cloud) i metadati clinici dell'intestazione paziente
+  const flushPendingAutoSaveNow = () => {
+    if (templateSyncTimerRef.current) {
+      clearTimeout(templateSyncTimerRef.current);
+      templateSyncTimerRef.current = null;
+    }
+    const pending = pendingCloudSyncRef.current;
+    pendingCloudSyncRef.current = null;
+    if (pending) {
+      flushReportConfigToCloud(pending.pid, pending.blocks, pending.meta, false);
+    }
+  };
+
+  // Scarica eventuale salvataggio in sospeso alla chiusura o cambio vista
+  useEffect(() => {
+    if (!isOpen) {
+      flushPendingAutoSaveNow();
+    }
+    return () => {
+      flushPendingAutoSaveNow();
+    };
+  }, [isOpen, activePatientObj?.id]);
+
+  // Ripristino (hydration) dell'intestazione clinica dell'atleta da reportConfig[athleteId] / fallback
   useEffect(() => {
     if (!activePatientObj?.id) return;
-    const metaKey = `acl_report_header_meta_v1_${activePatientObj.id}`;
-    const defaultMeta = {
-      pesoKg: String(parseNum(activePatientObj?.peso_kg ?? activePatientObj?.peso) || 75),
-      tipoInnesto: activePatientObj?.tipo_innesto || 'STG - Semitendinoso/Gracile',
-      dataIntervento: activePatientObj?.data_intervento || '',
-      latoLesione: activePatientObj?.lato_lesione || activePatientObj?.injured_side || 'Dx',
-      sport: activePatientObj?.sport || ''
-    };
+    const pid = String(activePatientObj.id);
+    const metaKey = `acl_report_header_meta_v1_${pid}`;
+    const defaultMeta = buildBaseHeaderMeta(activePatientObj);
+    setNotesSavedToast(false);
     try {
+      const configEntry = readAthleteReportConfig(pid);
+      if (configEntry?.headerMeta && typeof configEntry.headerMeta === 'object') {
+        const hydrated = { ...defaultMeta, ...configEntry.headerMeta };
+        latestHeaderMetaRef.current = hydrated;
+        setHeaderMeta(hydrated);
+        setLastSavedTimeLabel(
+          configEntry.updatedAt ? formatSavedTimeHHMM(new Date(configEntry.updatedAt)) : ''
+        );
+        return;
+      }
       const saved = localStorage.getItem(metaKey);
       if (saved) {
-        setHeaderMeta({ ...defaultMeta, ...JSON.parse(saved) });
+        const hydrated = { ...defaultMeta, ...JSON.parse(saved) };
+        latestHeaderMetaRef.current = hydrated;
+        setHeaderMeta(hydrated);
+        setLastSavedTimeLabel('');
         return;
       }
       const cloudMeta = activePatientObj?.custom_metrics_template?.headerMeta;
       if (cloudMeta && typeof cloudMeta === 'object') {
-        setHeaderMeta({ ...defaultMeta, ...cloudMeta });
+        const hydrated = { ...defaultMeta, ...cloudMeta };
+        latestHeaderMetaRef.current = hydrated;
+        setHeaderMeta(hydrated);
+        setLastSavedTimeLabel(
+          activePatientObj?.custom_metrics_template?.updatedAt
+            ? formatSavedTimeHHMM(new Date(activePatientObj.custom_metrics_template.updatedAt))
+            : ''
+        );
         return;
       }
     } catch (e) {
       console.warn(e);
     }
+    setLastSavedTimeLabel('');
+    latestHeaderMetaRef.current = defaultMeta;
     setHeaderMeta(defaultMeta);
-  }, [activePatientObj?.id]);
+  }, [activePatientObj?.id, isOpen]);
 
   const updateHeaderMetaField = (field, value) => {
     setHeaderMeta((prev) => {
       const next = { ...prev, [field]: value };
+      latestHeaderMetaRef.current = next;
       if (activePatientObj?.id) {
-        try {
-          localStorage.setItem(
-            `acl_report_header_meta_v1_${activePatientObj.id}`,
-            JSON.stringify(next)
-          );
-        } catch (e) {
-          console.warn(e);
-        }
-        scheduleReportTemplateSync(reportBlocks, next);
+        scheduleAutoSave(activePatientObj.id, latestReportBlocksRef.current, next);
       }
       return next;
     });
   };
 
-  // Carica la struttura ordinata dei blocchi del paziente (template v5 con KPI/Grafico svincolati & deduplica CMJ)
+  // Carica la struttura ordinata e configurazione completa del report per atleta (reportConfig[athleteId])
   useEffect(() => {
     if (!activePatientObj?.id) return;
-    const blocksKeyV5 = `acl_report_blocks_v5_${activePatientObj.id}`;
-    const blocksKeyV4 = `acl_report_blocks_v4_${activePatientObj.id}`;
-    const legacyNoteKey = `acl_report_notes_${activePatientObj.id}`;
+    const pid = String(activePatientObj.id);
+    const blocksKeyV5 = `acl_report_blocks_v5_${pid}`;
+    const blocksKeyV4 = `acl_report_blocks_v4_${pid}`;
+    const legacyNoteKey = `acl_report_notes_${pid}`;
     const fallbackNote =
       localStorage.getItem(legacyNoteKey) ?? activePatientObj.note_operative ?? '';
     const opSide = resolveOperatedSideCode(activePatientObj);
@@ -4145,7 +4335,7 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [] }
           );
           const normalizedLeftKpis = normalizeLeftKpisForTestType(cat.id, b.leftKpis);
           const anyLimb = normalizedParams.some(
-            (pid) => getMetricMeta(cat.id, pid)?.supportsLimb
+            (pidItem) => getMetricMeta(cat.id, pidItem)?.supportsLimb
           );
           const cleanedTitle = stripNumericTitlePrefix(b.title);
           const isGenericOldTitle =
@@ -4162,6 +4352,7 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [] }
             cleanedTitle === 'Knee Flexion Prone (Ischiocrurali)';
           cleaned.push({
             ...b,
+            isVisible: b.isVisible !== false,
             testType: cat.id,
             title: isGenericOldTitle
               ? cat.label
@@ -4178,18 +4369,18 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [] }
           return;
         }
         if (b.type === 'final_comment') {
-          let content = b.content || DEFAULT_FINAL_COMMENT_TEXT;
+          let content =
+            b.content !== undefined && b.content !== null
+              ? String(b.content)
+              : DEFAULT_FINAL_COMMENT_TEXT;
           const oldSecondSentence =
             'Si attende il benestare clinico del Chirurgo Ortopedico alla prossima visita di controllo prima di introdurre cambi di direzione ad alta intensità, contrasti e progressioni sport-specifiche sul campo.';
           if (content.includes(oldSecondSentence)) {
             content = content.replace(oldSecondSentence, FINAL_COMMENT_SECOND_PARAGRAPH);
-          } else if (!content.includes('benestare clinico del Chirurgo Ortopedico')) {
-            content = content.trim()
-              ? `${content.trim()}\n${FINAL_COMMENT_SECOND_PARAGRAPH}`
-              : DEFAULT_FINAL_COMMENT_TEXT;
           }
           cleaned.push({
             ...b,
+            isVisible: b.isVisible !== false,
             title:
               !b.title || b.title === 'Commento Finale & Conclusioni del Fisioterapista'
                 ? 'Commento Finale & Conclusioni del Team'
@@ -4211,6 +4402,7 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [] }
           }
           cleaned.push({
             ...b,
+            isVisible: b.isVisible !== false,
             title: b.title ? stripNumericTitlePrefix(b.title) : b.title,
             items
           });
@@ -4218,6 +4410,7 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [] }
         }
         cleaned.push({
           ...b,
+          isVisible: b.isVisible !== false,
           title: b.title ? stripNumericTitlePrefix(b.title) : b.title
         });
       });
@@ -4225,18 +4418,30 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [] }
     };
 
     try {
+      const configEntry = readAthleteReportConfig(pid);
+      if (Array.isArray(configEntry?.reportBlocks) && configEntry.reportBlocks.length > 0) {
+        const hydrated = hydrateBlocksList(configEntry.reportBlocks);
+        latestReportBlocksRef.current = hydrated;
+        setReportBlocks(hydrated);
+        return;
+      }
+
       const savedV5 = localStorage.getItem(blocksKeyV5);
       if (savedV5) {
         const parsed = JSON.parse(savedV5);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          setReportBlocks(hydrateBlocksList(parsed));
+          const hydrated = hydrateBlocksList(parsed);
+          latestReportBlocksRef.current = hydrated;
+          setReportBlocks(hydrated);
           return;
         }
       }
 
       const cloudBlocks = activePatientObj?.custom_metrics_template?.reportBlocks;
       if (Array.isArray(cloudBlocks) && cloudBlocks.length > 0) {
-        setReportBlocks(hydrateBlocksList(cloudBlocks));
+        const hydrated = hydrateBlocksList(cloudBlocks);
+        latestReportBlocksRef.current = hydrated;
+        setReportBlocks(hydrated);
         return;
       }
 
@@ -4257,6 +4462,7 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [] }
             }
             return blk;
           });
+          latestReportBlocksRef.current = migrated;
           setReportBlocks(migrated);
           return;
         }
@@ -4265,26 +4471,17 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [] }
       console.warn('Errore caricamento blocchi report:', e);
     }
 
-    setReportBlocks(buildDefaultReportBlocks(fallbackNote, opSide));
-  }, [activePatientObj?.id]);
+    const defaults = buildDefaultReportBlocks(fallbackNote, opSide);
+    latestReportBlocksRef.current = defaults;
+    setReportBlocks(defaults);
+  }, [activePatientObj?.id, isOpen]);
 
-  // Salva automaticamente l'ordine e il contenuto dei blocchi in localStorage (+ sync cloud debounced)
+  // Salva automaticamente ogni modifica dei blocchi su reportConfig[athleteId] (+ sync cloud 300ms debounce)
   const persistBlocks = (nextBlocks) => {
+    latestReportBlocksRef.current = nextBlocks;
     setReportBlocks(nextBlocks);
     if (activePatientObj?.id) {
-      try {
-        localStorage.setItem(
-          `acl_report_blocks_v5_${activePatientObj.id}`,
-          JSON.stringify(nextBlocks)
-        );
-        const finalCommentBlock = nextBlocks.find((b) => b.type === 'final_comment');
-        if (finalCommentBlock) {
-          localStorage.setItem(`acl_report_notes_${activePatientObj.id}`, finalCommentBlock.content || '');
-        }
-      } catch (e) {
-        console.warn(e);
-      }
-      scheduleReportTemplateSync(nextBlocks, headerMeta);
+      scheduleAutoSave(activePatientObj.id, nextBlocks, latestHeaderMetaRef.current);
     }
   };
 
@@ -4367,37 +4564,28 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [] }
     };
   }, [activePatientObj?.id, activePatientObj?.tests]);
 
-  // Salva il Commento Finale e i dati clinici (Innesto, Data Intervento, Lato) su Supabase
+  // Salvataggio esplicito completo ("Salva Report") di tutte le configurazioni atleta
   const handleSaveNotesToSupabase = async () => {
     if (!activePatientObj?.id) return;
     setIsSavingNotes(true);
     try {
-      const finalBlock = reportBlocks.find((b) => b.type === 'final_comment');
-      const noteTextToSave = finalBlock?.content || '';
-      localStorage.setItem(`acl_report_notes_${activePatientObj.id}`, noteTextToSave);
-      localStorage.setItem(
-        `acl_report_blocks_v5_${activePatientObj.id}`,
-        JSON.stringify(reportBlocks)
-      );
-      localStorage.setItem(
-        `acl_report_header_meta_v1_${activePatientObj.id}`,
-        JSON.stringify(headerMeta)
-      );
-      if (isSupabaseConfigured && supabase) {
-        const dbPatch = { note_operative: noteTextToSave };
-        if (headerMeta.tipoInnesto) dbPatch.tipo_innesto = headerMeta.tipoInnesto;
-        if (headerMeta.dataIntervento) dbPatch.data_intervento = headerMeta.dataIntervento;
-        if (headerMeta.latoLesione) dbPatch.lato_lesione = headerMeta.latoLesione;
-        await supabase
-          .from('pazienti')
-          .update(dbPatch)
-          .eq('id', activePatientObj.id);
-        await syncReportTemplateToSupabase(reportBlocks, headerMeta);
+      if (templateSyncTimerRef.current) {
+        clearTimeout(templateSyncTimerRef.current);
+        templateSyncTimerRef.current = null;
       }
-      setNotesSavedToast(true);
-      setTimeout(() => setNotesSavedToast(false), 2500);
+      pendingCloudSyncRef.current = null;
+
+      const blocksSnap = latestReportBlocksRef.current;
+      const metaSnap = latestHeaderMetaRef.current;
+
+      writeAthleteReportConfig(activePatientObj.id, {
+        reportBlocks: blocksSnap,
+        headerMeta: metaSnap
+      });
+
+      await flushReportConfigToCloud(activePatientObj.id, blocksSnap, metaSnap, true);
     } catch (e) {
-      console.warn('Errore salvataggio note:', e);
+      console.warn('Errore salvataggio report:', e);
     } finally {
       setIsSavingNotes(false);
     }
@@ -4570,6 +4758,14 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [] }
 
   const handleRemoveBlock = (blockId) => {
     persistBlocks(reportBlocks.filter((b) => b.id !== blockId));
+  };
+
+  const handleToggleBlockVisibility = (blockId) => {
+    persistBlocks(
+      reportBlocks.map((b) =>
+        b.id === blockId ? { ...b, isVisible: b.isVisible === false ? true : false } : b
+      )
+    );
   };
 
   const handleToggleColSpan = (blockId) => {
@@ -4961,11 +5157,36 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [] }
   };
 
   const handleResetBlocks = () => {
+    setConfirmResetOpen(true);
+  };
+
+  const handleConfirmResetBlocks = async () => {
+    setConfirmResetOpen(false);
+    if (!activePatientObj?.id) return;
+    if (templateSyncTimerRef.current) {
+      clearTimeout(templateSyncTimerRef.current);
+      templateSyncTimerRef.current = null;
+    }
+    pendingCloudSyncRef.current = null;
+
+    deleteAthleteReportConfig(activePatientObj.id);
+    const defaultMeta = buildBaseHeaderMeta(activePatientObj);
+    const defaultSide = resolveOperatedSideCode(defaultMeta.latoLesione || activePatientObj?.lato_lesione);
     const defaultList = buildDefaultReportBlocks(
       activePatientObj?.note_operative || DEFAULT_FINAL_COMMENT_TEXT,
-      operatedSide
+      defaultSide
     );
-    persistBlocks(defaultList);
+
+    latestHeaderMetaRef.current = defaultMeta;
+    latestReportBlocksRef.current = defaultList;
+    setHeaderMeta(defaultMeta);
+    setReportBlocks(defaultList);
+
+    writeAthleteReportConfig(activePatientObj.id, {
+      reportBlocks: defaultList,
+      headerMeta: defaultMeta
+    });
+    await flushReportConfigToCloud(activePatientObj.id, defaultList, defaultMeta, true);
   };
 
   const handlePrint = () => {
@@ -4999,11 +5220,47 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [] }
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2 flex-wrap justify-end">
+            {(notesSavedToast || lastSavedTimeLabel) && (
+              <span
+                className={`px-2.5 py-1.5 rounded-xl font-bold text-[11px] flex items-center gap-1.5 border transition-all ${
+                  notesSavedToast
+                    ? 'bg-emerald-950/90 text-emerald-300 border-emerald-500/50 shadow-sm'
+                    : 'bg-slate-900 text-slate-300 border-slate-700'
+                }`}
+              >
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <span>
+                  Modifiche salvate ✓{lastSavedTimeLabel ? ` ${lastSavedTimeLabel}` : ''}
+                </span>
+              </span>
+            )}
+
+            <button
+              type="button"
+              onClick={handleSaveNotesToSupabase}
+              disabled={isSavingNotes}
+              className="px-3.5 py-2 bg-cyan-600 hover:bg-cyan-500 disabled:opacity-60 text-white font-extrabold text-xs rounded-xl flex items-center gap-1.5 shadow-md shadow-cyan-500/20 transition-all cursor-pointer"
+              title="Forza il salvataggio immediato di tutta la configurazione del report per questo atleta"
+            >
+              <Save className="w-4 h-4" />
+              <span>{isSavingNotes ? 'Salvataggio...' : 'Salva Report'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleResetBlocks}
+              className="px-3 py-2 bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-700 font-bold text-xs rounded-xl flex items-center gap-1.5 transition-all cursor-pointer"
+              title="Ripristina la configurazione predefinita del report per questo atleta"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Ripristina Default</span>
+            </button>
+
             <button
               type="button"
               onClick={() => setIsBiblioModalOpen(true)}
-              className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-cyan-400 border border-cyan-500/30 font-extrabold text-xs rounded-xl flex items-center gap-1.5 transition-all cursor-pointer"
+              className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-cyan-400 border border-cyan-500/30 font-extrabold text-xs rounded-xl flex items-center gap-1.5 transition-all cursor-pointer"
             >
               <BookOpen className="w-4 h-4" />
               <span>Libreria Fonti & Rationale</span>
@@ -5026,6 +5283,46 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [] }
             </button>
           </div>
         </div>
+
+        {confirmResetOpen && (
+          <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xs no-print print:hidden">
+            <div className="w-full max-w-md bg-slate-900 border border-slate-700 rounded-2xl p-5 shadow-2xl space-y-4">
+              <div className="flex items-start gap-3">
+                <div className="p-2 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-400 shrink-0">
+                  <RotateCcw className="w-5 h-5" />
+                </div>
+                <div className="space-y-1">
+                  <h4 className="text-sm font-extrabold text-white">
+                    Ripristina Report ai valori predefiniti?
+                  </h4>
+                  <p className="text-xs text-slate-300 leading-relaxed">
+                    Tutte le personalizzazioni salvate per{' '}
+                    <strong className="text-white">{formattedPatientName}</strong> (ordine blocchi,
+                    KPI e grafici selezionati, note, checklist e carichi di lavoro) saranno
+                    riportate alle impostazioni iniziali. I test salvati del paziente non verranno
+                    toccati.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setConfirmResetOpen(false)}
+                  className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold cursor-pointer"
+                >
+                  Annulla
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmResetBlocks}
+                  className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-extrabold cursor-pointer"
+                >
+                  Conferma Ripristino
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* MODAL BODY: CONTROLLI A SINISTRA vs ANTEPRIMA REPORT A4 A DESTRA */}
         <div className="print-modal-body flex-1 grid grid-cols-1 lg:grid-cols-12 overflow-hidden print:block print:bg-white print:text-black print:shadow-none print:p-0 print:m-0 print:overflow-visible">
@@ -5101,13 +5398,13 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [] }
                   className="px-2.5 py-1 bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30 rounded-lg font-bold text-[10px] flex items-center gap-1 transition-all cursor-pointer"
                 >
                   <Save className="w-3 h-3" />
-                  <span>{isSavingNotes ? 'Salvataggio...' : 'Salva Note'}</span>
+                  <span>{isSavingNotes ? 'Salvataggio...' : 'Salva Report'}</span>
                 </button>
               </div>
 
               {notesSavedToast && (
                 <div className="text-[10px] font-bold text-emerald-400 flex items-center gap-1 bg-emerald-950/60 px-2.5 py-1 rounded-lg border border-emerald-500/30">
-                  <CheckCircle2 className="w-3.5 h-3.5" /> Layout e Note salvate sul profilo paziente!
+                  <CheckCircle2 className="w-3.5 h-3.5" /> Modifiche salvate ✓{lastSavedTimeLabel ? ` (${lastSavedTimeLabel})` : ''}
                 </div>
               )}
 
@@ -5213,7 +5510,9 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [] }
                       onDragOver={handleDragOver}
                       onDrop={() => handleDrop(index)}
                       className={`p-2.5 rounded-xl border space-y-2 transition-all ${
-                        isNote
+                        block.isVisible === false
+                          ? 'bg-slate-950/70 border-slate-800/60 opacity-60'
+                          : isNote
                           ? 'bg-cyan-950/25 border-cyan-500/40'
                           : isFinal
                           ? 'bg-emerald-950/25 border-emerald-500/40'
@@ -5223,6 +5522,13 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [] }
                       <div className="flex items-center justify-between gap-1.5">
                         <div className="flex items-center gap-1.5 min-w-0 flex-1">
                           <GripVertical className="w-3.5 h-3.5 text-slate-500 shrink-0 cursor-grab" />
+                          <input
+                            type="checkbox"
+                            checked={block.isVisible !== false}
+                            onChange={() => handleToggleBlockVisibility(block.id)}
+                            title={block.isVisible === false ? 'Mostra nel report A4' : 'Nascondi temporaneamente dal report A4'}
+                            className="w-3.5 h-3.5 accent-cyan-500 rounded cursor-pointer shrink-0"
+                          />
                           <span className="px-1.5 py-0.5 rounded bg-slate-950 text-cyan-400 font-mono text-[9px] font-black shrink-0">
                             #{index + 1}
                           </span>
@@ -5631,6 +5937,7 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [] }
               {/* GRIGLIA UNIFICATA E ORDINABILE DI TUTTI I BLOCCHI DEL REPORT (Fit compatto 1 pagina A4) */}
               <div className="print-cards-grid grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-3.5 print:gap-2.5 pt-0.5">
                 {reportBlocks.map((block, index) => {
+                  if (block.isVisible === false) return null;
                   const spanClass =
                     block.colSpan === 2
                       ? 'sm:col-span-2 print:col-span-2 print-col-span-2'

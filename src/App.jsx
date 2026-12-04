@@ -130,6 +130,14 @@ function MainApp() {
     await fetchPatientsFromCloud();
   };
 
+  const handlePatientReportSaved = (patientId, reportPatch) => {
+    if (!patientId || !reportPatch || typeof reportPatch !== 'object') return;
+    setPatients(prev => prev.map(p => (String(p.id) === String(patientId) ? { ...p, ...reportPatch } : p)));
+    setSelectedPatient(prev =>
+      prev && String(prev.id) === String(patientId) ? { ...prev, ...reportPatch } : prev
+    );
+  };
+
   const handleAddPatientSubmit = async (e) => {
     e.preventDefault();
     setDbErrorBanner('');
@@ -318,6 +326,7 @@ function MainApp() {
         onClose={() => setIsPrintModalOpen(false)}
         patient={selectedPatient}
         patients={patients}
+        onPatientReportSaved={handlePatientReportSaved}
       />
 
       {showNewPatientModal && (
