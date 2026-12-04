@@ -33,7 +33,7 @@ const TEST_MODULES = [
   {
     id: 'ISO_EXT',
     testType: 'ISO_PUSH_LEG_EXT',
-    title: 'Iso Push Leg Ext',
+    title: 'Iso Quad Strength Test 60°',
     subtitle: 'Quadricipite SX/DX & LSI',
     category: 'Forza Isometrica',
     icon: Flame,
@@ -42,7 +42,7 @@ const TEST_MODULES = [
   {
     id: 'ISO_CURL',
     testType: 'ISO_PUSH_LEG_CURL',
-    title: 'Iso Push Leg Curl',
+    title: 'Hamstring Prone 90°',
     subtitle: 'Ischiocrurali SX/DX & H/Q',
     category: 'Forza Isometrica',
     icon: Flame,
@@ -468,10 +468,10 @@ export default function ModalNuovaValutazione({
   };
 
   const FIELD_LABELS = {
-    legExtSX: 'Iso Leg Ext SX (N)',
-    legExtDX: 'Iso Leg Ext DX (N)',
-    legCurlSX: 'Iso Leg Curl SX (N)',
-    legCurlDX: 'Iso Leg Curl DX (N)',
+    legExtSX: 'Iso Quad Strength Test 60° SX (N)',
+    legExtDX: 'Iso Quad Strength Test 60° DX (N)',
+    legCurlSX: 'Hamstring Prone 90° SX (N)',
+    legCurlDX: 'Hamstring Prone 90° DX (N)',
     bulgarianSX: 'Bulgarian 6RM SX (kg)',
     bulgarianDX: 'Bulgarian 6RM DX (kg)',
     calfRaiseSX: 'Calf Raise SX',
@@ -1228,7 +1228,7 @@ export default function ModalNuovaValutazione({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-xs space-y-2">
                       <div className="flex items-center justify-between text-xs">
-                        <span className="font-bold text-slate-800">Leg Curl Sinistro (SX) — Newton (N)</span>
+                        <span className="font-bold text-slate-800">Hamstring Prone 90° Sinistro (SX) — Newton (N)</span>
                         <span className={!isOpDX ? 'px-2 py-0.5 rounded bg-rose-50 border border-rose-200 text-rose-700 font-bold text-[10px]' : 'px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 font-bold text-[10px]'}>
                           {!isOpDX ? '🔴 ARTO OPERATO' : '🟢 ARTO SANO'}
                         </span>
@@ -1245,7 +1245,7 @@ export default function ModalNuovaValutazione({
 
                     <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-xs space-y-2">
                       <div className="flex items-center justify-between text-xs">
-                        <span className="font-bold text-slate-800">Leg Curl Destro (DX) — Newton (N)</span>
+                        <span className="font-bold text-slate-800">Hamstring Prone 90° Destro (DX) — Newton (N)</span>
                         <span className={isOpDX ? 'px-2 py-0.5 rounded bg-rose-50 border border-rose-200 text-rose-700 font-bold text-[10px]' : 'px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 font-bold text-[10px]'}>
                           {isOpDX ? '🔴 ARTO OPERATO' : '🟢 ARTO SANO'}
                         </span>

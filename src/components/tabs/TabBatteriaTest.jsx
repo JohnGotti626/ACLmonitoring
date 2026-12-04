@@ -879,12 +879,12 @@ export default function TabBatteriaTest({
     const modules = [
       {
         id: 'ISO_EXT',
-        label: 'Iso Push Leg Ext (Quadricipite SX/DX & LSI)',
+        label: 'Iso Quad Strength Test 60° (Quadricipite SX/DX & LSI)',
         isPopulated: hasVal(sess.quadSano, sess.quadOp, sess.iso_leg_ext_sx, sess.iso_leg_ext_dx, sess.lsiQuad)
       },
       {
         id: 'ISO_CURL',
-        label: 'Iso Push Leg Curl (Ischiocrurali SX/DX & H/Q)',
+        label: 'Hamstring Prone 90° (Ischiocrurali SX/DX & H/Q)',
         isPopulated: hasVal(sess.flexSano, sess.flexOp, sess.iso_leg_curl_sx, sess.iso_leg_curl_dx, sess.lsiFlex)
       },
       {
@@ -942,7 +942,7 @@ export default function TabBatteriaTest({
           {
             key: 'lsiQuad',
             deltaKey: 'lsiQuadDelta',
-            label: 'LSI Quadricipite Iso Push',
+            label: 'LSI Iso Quad Strength Test 60°',
             unit: '%',
             dotColor: 'bg-emerald-600',
             getRawValue: (t) => extractMetricFromSingleTest(t, ['lsiQuad', 'lsi_quad_calculated'], false, operatedLimb),
@@ -952,7 +952,7 @@ export default function TabBatteriaTest({
           {
             key: 'lsiFlex',
             deltaKey: 'lsiFlexDelta',
-            label: 'LSI Ischiocrurali Leg Curl',
+            label: 'LSI Hamstring Prone 90°',
             unit: '%',
             dotColor: 'bg-emerald-600',
             getRawValue: (t) => extractMetricFromSingleTest(t, ['lsiFlex', 'lsi_curl_calculated'], false, operatedLimb),
@@ -1002,7 +1002,7 @@ export default function TabBatteriaTest({
         standardRows = [
           {
             key: 'quadSano',
-            label: 'Iso Push Leg Ext (SX)',
+            label: 'Iso Quad Strength 60° (SX)',
             unit: 'N',
             dotColor: 'bg-emerald-600',
             getRawValue: (t) => toStrictNullOrNumber(t?.quadSano ?? t?.iso_leg_ext_sx),
@@ -1010,7 +1010,7 @@ export default function TabBatteriaTest({
           },
           {
             key: 'quadOp',
-            label: 'Iso Push Leg Ext (DX)',
+            label: 'Iso Quad Strength 60° (DX)',
             unit: 'N',
             dotColor: 'bg-teal-600',
             getRawValue: (t) => toStrictNullOrNumber(t?.quadOp ?? t?.iso_leg_ext_dx),
@@ -1018,7 +1018,7 @@ export default function TabBatteriaTest({
           },
           {
             key: 'flexSano',
-            label: 'Iso Push Leg Curl (SX)',
+            label: 'Hamstring Prone 90° (SX)',
             unit: 'N',
             dotColor: 'bg-emerald-600',
             getRawValue: (t) => toStrictNullOrNumber(t?.flexSano ?? t?.iso_leg_curl_sx),
@@ -1026,7 +1026,7 @@ export default function TabBatteriaTest({
           },
           {
             key: 'flexOp',
-            label: 'Iso Push Leg Curl (DX)',
+            label: 'Hamstring Prone 90° (DX)',
             unit: 'N',
             dotColor: 'bg-teal-600',
             getRawValue: (t) => toStrictNullOrNumber(t?.flexOp ?? t?.iso_leg_curl_dx),

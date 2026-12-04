@@ -29,7 +29,7 @@ export const DEFAULT_BIBLIO_SOURCES = [
     anno: '2019',
     titolo: 'Optimising Quadriceps Recovery After ACL Reconstruction',
     journal: 'Sports Medicine',
-    metricaAssociata: 'Knee Extension Seated / LSI Quadricipite',
+    metricaAssociata: 'Iso Quad Strength Test 60° / LSI Quadricipite',
     sogliaCutoff: '≥ 90%',
     rationale: 'Il recupero della simmetria del quadricipite (LSI ≥ 90%) riduce fino al 75% il rischio di re-infortunio sul legamento crociato o sul ginocchio controlaterale.'
   },
@@ -41,7 +41,7 @@ export const DEFAULT_BIBLIO_SOURCES = [
     anno: '2016',
     titolo: 'Likelihood of ACL graft rupture after return to sport',
     journal: 'British Journal of Sports Medicine',
-    metricaAssociata: 'Knee Flexion Prone / H:Q Ratio',
+    metricaAssociata: 'Hamstring Prone 90° / H:Q Ratio',
     sogliaCutoff: 'LSI ≥ 90% | H:Q ≥ 0.60',
     rationale: 'Flessori simmetrici garantiscono la stabilizzazione dinamica posteriore della tibia e contrastano la traslazione anteriore nelle accelerazioni e virate.'
   },
@@ -231,7 +231,7 @@ export function BibliografiaView() {
     anno: '',
     titolo: '',
     journal: '',
-    metricaAssociata: 'Knee Extension Seated / LSI Quadricipite',
+    metricaAssociata: 'Iso Quad Strength Test 60° / LSI Quadricipite',
     sogliaCutoff: '≥ 90%',
     rationale: ''
   });
@@ -335,7 +335,7 @@ export function BibliografiaView() {
       anno: '',
       titolo: '',
       journal: '',
-      metricaAssociata: 'Knee Extension Seated / LSI Quadricipite',
+      metricaAssociata: 'Iso Quad Strength Test 60° / LSI Quadricipite',
       sogliaCutoff: '≥ 90%',
       rationale: ''
     });
@@ -737,7 +737,7 @@ export default function ModalLibreriaScientifica({
     anno: '',
     titolo: '',
     journal: '',
-    metricaAssociata: 'Knee Extension Seated / LSI Quadricipite',
+    metricaAssociata: 'Iso Quad Strength Test 60° / LSI Quadricipite',
     sogliaCutoff: '≥ 90%',
     rationale: ''
   });
@@ -866,7 +866,7 @@ export default function ModalLibreriaScientifica({
       anno: '',
       titolo: '',
       journal: '',
-      metricaAssociata: 'Knee Extension Seated / LSI Quadricipite',
+      metricaAssociata: 'Iso Quad Strength Test 60° / LSI Quadricipite',
       sogliaCutoff: '≥ 90%',
       rationale: ''
     });
@@ -1147,7 +1147,7 @@ export default function ModalLibreriaScientifica({
                           anno: '',
                           titolo: '',
                           journal: '',
-                          metricaAssociata: 'Knee Extension Seated / LSI Quadricipite',
+                          metricaAssociata: 'Iso Quad Strength Test 60° / LSI Quadricipite',
                           sogliaCutoff: '≥ 90%',
                           rationale: ''
                         })
@@ -1214,8 +1214,8 @@ export default function ModalLibreriaScientifica({
                       onChange={(e) => setFormSource({ ...formSource, citationKey: e.target.value })}
                       className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-cyan-300 font-bold focus:border-cyan-500 focus:outline-none"
                     >
-                      <option value="lsiQuad">Knee Extension Seated (Quad)</option>
-                      <option value="lsiFlex">Knee Flexion Prone (Flex)</option>
+                      <option value="lsiQuad">Iso Quad Strength Test 60° (Quad)</option>
+                      <option value="lsiFlex">Hamstring Prone 90° (Flex)</option>
                       <option value="djRsi">Single Leg Drop Jump RSI</option>
                       <option value="lsiBrakingImpulse">Drop Jump Landing / Braking Asym</option>
                       <option value="slCmjHeight">Single Leg Jump (CMJ SL)</option>

@@ -287,12 +287,119 @@ export async function saveCustomMetricsToSupabase({
       }
     });
 
+  const effectiveSessionKey = sessionKey || String(evaluationId || '');
+
+  if (isEvalUuid || effectiveSessionKey) {
+    try {
+      let delQuery = supabase
+        .from('patient_custom_metrics')
+        .delete()
+        .eq('patient_id', patientId)
+        .eq('test_type', testType);
+      delQuery = isEvalUuid
+        ? delQuery.eq('evaluation_id', evaluationId)
+        : delQuery.eq('session_key', effectiveSessionKey);
+      await delQuery;
+    } catch (err) {
+      console.warn('Info pulizia patient_custom_metrics:', err);
+    }
+  }
+
   if (measuredRows.length > 0) {
     try {
       await supabase.from('patient_custom_metrics').insert(measuredRows);
     } catch (err) {
       console.warn('Info salvataggio patient_custom_metrics:', err);
     }
+  }
+}
+
+/**
+ * Carica tutte le righe salvate in `public.patient_custom_metrics` per un paziente
+ * e le indicizza sia per `evaluation_id` sia per `session_key`.
+ */
+export async function fetchAllPatientCustomMetricsRows(patientId) {
+  const empty = { byEvalId: {}, bySessionKey: {} };
+  if (!isSupabaseConfigured || !patientId) return empty;
+  const isPatientUuid =
+    typeof patientId === 'string' &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(patientId);
+  if (!isPatientUuid) return empty;
+
+  try {
+    const { data, error } = await supabase
+      .from('patient_custom_metrics')
+      .select('evaluation_id, session_key, test_type, metric_name, unit, metric_value, is_hidden, created_at')
+      .eq('patient_id', patientId)
+      .order('created_at', { ascending: true });
+
+    if (error || !Array.isArray(data)) return empty;
+
+    const addRowToBucket = (bucket, testType, row) => {
+      if (!bucket[testType]) bucket[testType] = new Map();
+      const map = bucket[testType];
+      const rawName = String(row.metric_name || '').trim();
+      if (!rawName) return;
+      const lrMatch = rawName.match(/^(.*?)\s*\[(SX|DX)\]$/i);
+      const cleanName = lrMatch ? lrMatch[1].trim() : rawName;
+      const key = cleanName.toLowerCase();
+      if (row.is_hidden) {
+        map.delete(key);
+        return;
+      }
+      const existing = map.get(key) || {
+        metric_name: cleanName,
+        unit: row.unit || '',
+        is_bilateral_lr: Boolean(lrMatch),
+        is_hidden: false
+      };
+      if (row.unit && !existing.unit) existing.unit = row.unit;
+      const val = toStrictNullOrNumber(row.metric_value, true);
+      if (lrMatch) {
+        existing.is_bilateral_lr = true;
+        if (lrMatch[2].toUpperCase() === 'SX') existing.metric_value_sx = val;
+        else existing.metric_value_dx = val;
+      } else {
+        existing.metric_value = val;
+      }
+      map.set(key, existing);
+    };
+
+    const rawByEval = {};
+    const rawBySession = {};
+    data.forEach((row) => {
+      const testType = normalizeTestTypeCode(row.test_type);
+      if (row.evaluation_id) {
+        const evalKey = String(row.evaluation_id);
+        if (!rawByEval[evalKey]) rawByEval[evalKey] = {};
+        addRowToBucket(rawByEval[evalKey], testType, row);
+      }
+      if (row.session_key) {
+        const sessKey = String(row.session_key);
+        if (!rawBySession[sessKey]) rawBySession[sessKey] = {};
+        addRowToBucket(rawBySession[sessKey], testType, row);
+      }
+    });
+
+    const finalize = (rawDict) => {
+      const out = {};
+      Object.entries(rawDict).forEach(([k, testMap]) => {
+        out[k] = {};
+        Object.entries(testMap).forEach(([tt, m]) => {
+          const list = Array.from(m.values());
+          if (list.length > 0) out[k][tt] = list;
+        });
+      });
+      return out;
+    };
+
+    return {
+      byEvalId: finalize(rawByEval),
+      bySessionKey: finalize(rawBySession)
+    };
+  } catch (err) {
+    console.warn('Info fetchAllPatientCustomMetricsRows:', err);
+    return empty;
   }
 }
 

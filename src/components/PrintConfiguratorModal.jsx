@@ -32,7 +32,12 @@ import {
 import LogoN from './LogoN';
 import ModalLibreriaScientifica, { DEFAULT_BIBLIO_SOURCES } from './ModalLibreriaScientifica';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
-import { createTestObject, sortTestsByDate } from '../utils/testUtils';
+import {
+  createTestObject,
+  fetchAllPatientCustomMetricsRows,
+  mergeCustomMetricsMaps,
+  sortTestsByDate
+} from '../utils/testUtils';
 
 // ============================================================================
 // 1. DATABASE CITAZIONI SCIENTIFICHE & RATIONALE CLINICO (MODIFICABILE DALL'UTENTE)
@@ -40,7 +45,7 @@ import { createTestObject, sortTestsByDate } from '../utils/testUtils';
 export const EVIDENCE_BASED_CITATIONS = {
   lsiQuad: {
     id: 'lsiQuad',
-    name: 'Knee Extension Seated (Quadricipite)',
+    name: 'Iso Quad Strength Test 60° (Quadricipite)',
     authors: 'Kyritsis et al., 2016 / Buckthorpe et al., 2019',
     journal: 'Br J Sports Med / Sports Med',
     title: 'Likelihood of ACL graft rupture after return to sport: Is limb symmetry index predictive of re-injury?',
@@ -48,7 +53,7 @@ export const EVIDENCE_BASED_CITATIONS = {
   },
   lsiFlex: {
     id: 'lsiFlex',
-    name: 'Knee Flexion Prone (Ischiocrurali)',
+    name: 'Hamstring Prone 90° (Ischiocrurali)',
     authors: 'Kyritsis et al., 2016',
     journal: 'Br J Sports Med',
     title: 'Hamstring strength symmetry and dynamic posterior tibial stability in ACLR athletes',
@@ -126,7 +131,7 @@ export const EVIDENCE_BASED_CITATIONS = {
 export const REPORT_TEST_CATEGORIES = [
   {
     id: 'ISO_QUAD',
-    label: 'ISO Push Quadricipite',
+    label: 'Iso Quad Strength Test 60°',
     iconKey: 'Activity',
     citationKey: 'lsiQuad',
     metrics: [
@@ -144,7 +149,7 @@ export const REPORT_TEST_CATEGORIES = [
   },
   {
     id: 'ISO_CURL',
-    label: 'ISO Push Leg Curl (Hamstring)',
+    label: 'Hamstring Prone 90°',
     iconKey: 'Activity',
     citationKey: 'lsiFlex',
     metrics: [
@@ -484,20 +489,21 @@ export function collectCustomMetricDefsForCategory(testTypeId, tests = []) {
   if (keys.length === 0 || !Array.isArray(tests) || tests.length === 0) {
     return { extraMetrics: [], extraKpiOptions: [] };
   }
+  const allowedUpper = new Set([...keys, testTypeId].map((k) => String(k).toUpperCase()));
+  const canonicalType = keys[0];
   const defsMap = new Map();
   const hiddenSet = new Set();
 
   tests.forEach((t) => {
     const cmObj = t?.custom_metrics;
     if (!cmObj || typeof cmObj !== 'object') return;
-    keys.forEach((k) => {
-      const list = cmObj[k];
-      if (!Array.isArray(list)) return;
+    Object.entries(cmObj).forEach(([groupKey, list]) => {
+      if (!allowedUpper.has(String(groupKey || '').toUpperCase()) || !Array.isArray(list)) return;
       list.forEach((item) => {
         if (!item?.metric_name) return;
         const name = item.metric_name.trim();
         if (!name) return;
-        const compositeKey = `${k}::${name.toLowerCase()}`;
+        const compositeKey = `${canonicalType}::${name.toLowerCase()}`;
         if (item.is_hidden) {
           hiddenSet.add(compositeKey);
           defsMap.delete(compositeKey);
@@ -511,7 +517,7 @@ export function collectCustomMetricDefsForCategory(testTypeId, tests = []) {
         );
         const prev = defsMap.get(compositeKey);
         defsMap.set(compositeKey, {
-          customTestType: k,
+          customTestType: canonicalType,
           metricName: name,
           unit: cleanMetricUnit(item.unit) || prev?.unit || '',
           isBilateralLR: Boolean(hasLR || prev?.isBilateralLR)
@@ -650,8 +656,14 @@ export function inferTestTypeFromParam(paramId, fallbackTitle = '') {
     if (owner) return owner.id;
   }
   const titleLower = String(fallbackTitle || '').toLowerCase();
-  if (titleLower.includes('quad')) return 'ISO_QUAD';
-  if (titleLower.includes('flex') || titleLower.includes('curl') || titleLower.includes('hamstring'))
+  if (titleLower.includes('quad') || titleLower.includes('60°')) return 'ISO_QUAD';
+  if (
+    titleLower.includes('flex') ||
+    titleLower.includes('curl') ||
+    titleLower.includes('hamstring') ||
+    titleLower.includes('prone') ||
+    titleLower.includes('90°')
+  )
     return 'ISO_CURL';
   if (titleLower.includes('single leg drop') || titleLower.includes('sl drop')) return 'SL_DJ';
   if (titleLower.includes('drop jump')) return 'DJ_BILATERALE';
@@ -693,7 +705,7 @@ export const DEFAULT_REPORT_CARDS = [
   {
     id: 'card-1',
     testType: 'ISO_QUAD',
-    title: 'ISO Push Quadricipite',
+    title: 'Iso Quad Strength Test 60°',
     icon: Activity,
     citationKey: 'lsiQuad',
     selectedParam: 'quad_max_force_lr',
@@ -704,7 +716,7 @@ export const DEFAULT_REPORT_CARDS = [
   {
     id: 'card-2',
     testType: 'ISO_CURL',
-    title: 'ISO Push Leg Curl (Hamstring)',
+    title: 'Hamstring Prone 90°',
     icon: Activity,
     citationKey: 'lsiFlex',
     selectedParam: 'flex_max_force_lr',
@@ -750,11 +762,12 @@ export const DEFAULT_REPORT_CARDS = [
 // ============================================================================
 // 3. HELPER DI LETTURA RIGOROSA DALLE COLONNE SUPABASE CON FALLBACK CRONOLOGICO
 // ============================================================================
-const parseNum = (val) => {
+const parseNum = (val, allowZero = false) => {
   if (val === null || val === undefined || val === '' || val === '-') return null;
   const cleaned = String(val).replace('%', '').replace(',', '.').trim();
   const n = Number(cleaned);
-  return !Number.isFinite(n) || n <= 0 ? null : n;
+  if (!Number.isFinite(n)) return null;
+  return allowZero ? (n < 0 ? null : n) : n <= 0 ? null : n;
 };
 
 const formatNum = (val, decimals = 1) => {
@@ -766,7 +779,9 @@ const formatNum = (val, decimals = 1) => {
 };
 
 const calcDeltaPct = (curr, prev) => {
-  if (curr === null || prev === null || prev <= 0) return null;
+  if (curr === null || prev === null) return null;
+  if (prev === 0 && curr === 0) return '0.0%';
+  if (prev <= 0) return null;
   const diff = ((curr - prev) / prev) * 100;
   if (Math.abs(diff) < 0.1) return '0.0%';
   return `${diff > 0 ? '↑ +' : '↓ '}${diff.toFixed(1)}%`;
@@ -826,12 +841,33 @@ function findCustomMetricItemInTest(test, customTestType, metricName) {
   const cmObj = test?.custom_metrics;
   if (!cmObj || typeof cmObj !== 'object' || !metricName) return null;
   const targetLower = String(metricName).trim().toLowerCase();
+  const requestedUpper = String(customTestType || '').trim().toUpperCase();
+  const ownerEntry = requestedUpper
+    ? Object.entries(REPORT_CATEGORY_CUSTOM_KEYS).find(
+        ([catId, ks]) =>
+          catId.toUpperCase() === requestedUpper ||
+          ks.some((k) => k.toUpperCase() === requestedUpper)
+      )
+    : null;
+  const allowedGroupKeys = ownerEntry
+    ? new Set([ownerEntry[0].toUpperCase(), ...ownerEntry[1].map((k) => k.toUpperCase())])
+    : requestedUpper
+    ? new Set([requestedUpper])
+    : null;
+
   const candidates = [];
-  if (customTestType && Array.isArray(cmObj[customTestType])) {
-    candidates.push(cmObj[customTestType]);
+  if (requestedUpper) {
+    Object.entries(cmObj).forEach(([gk, list]) => {
+      if (String(gk).toUpperCase() === requestedUpper && Array.isArray(list)) {
+        candidates.push(list);
+      }
+    });
   }
-  Object.values(cmObj).forEach((list) => {
-    if (Array.isArray(list) && !candidates.includes(list)) candidates.push(list);
+  Object.entries(cmObj).forEach(([gk, list]) => {
+    if (!Array.isArray(list) || candidates.includes(list)) return;
+    if (!allowedGroupKeys || allowedGroupKeys.has(String(gk).toUpperCase())) {
+      candidates.push(list);
+    }
   });
   for (const list of candidates) {
     const found = list.find(
@@ -908,12 +944,12 @@ export function extractParamFromSingleTest(
         (item.metric_value_dx !== null && item.metric_value_dx !== undefined)
     );
     if (isBi) {
-      const l = parseNum(item.metric_value_sx);
-      const r = parseNum(item.metric_value_dx);
+      const l = parseNum(item.metric_value_sx, true);
+      const r = parseNum(item.metric_value_dx, true);
       if (l === null && r === null) return null;
       return { isDual: true, left: l, right: r, unit, decimals: 1, yMin: 0, yMax: 100 };
     }
-    const singleVal = parseNum(item.metric_value);
+    const singleVal = parseNum(item.metric_value, true);
     if (singleVal === null) return null;
     return { isDual: false, single: singleVal, unit, decimals: 1, yMin: 0, yMax: 100 };
   }
@@ -2166,8 +2202,8 @@ function resolveLeftKpiItems(
               );
               if (!item) return null;
               if (item.unit) detectedUnit = String(item.unit).trim();
-              const sx = parseNum(item.metric_value_sx);
-              const dx = parseNum(item.metric_value_dx);
+              const sx = parseNum(item.metric_value_sx, true);
+              const dx = parseNum(item.metric_value_dx, true);
               if (sx === null && dx === null) return null;
               return { sx, dx };
             });
@@ -2210,7 +2246,7 @@ function resolveLeftKpiItems(
             );
             if (!item) return null;
             if (item.unit) detectedUnit = String(item.unit).trim();
-            return parseNum(item.metric_value);
+            return parseNum(item.metric_value, true);
           });
           const cleanU = cleanMetricUnit(detectedUnit);
           return {
@@ -3993,7 +4029,37 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [] }
     activePatients.find((p) => String(p.id) === String(selectedPatientId)) ||
     (patient?.nome ? patient : activePatients[0]);
 
-  // Inizializza e carica da localStorage i metadati clinici dell'intestazione paziente
+  const templateSyncTimerRef = useRef(null);
+
+  const syncReportTemplateToSupabase = async (blocksToSave, metaToSave) => {
+    const pid = activePatientObj?.id;
+    const isUuid =
+      typeof pid === 'string' &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(pid);
+    if (!isSupabaseConfigured || !supabase || !isUuid) return;
+    try {
+      await supabase
+        .from('pazienti')
+        .update({
+          custom_metrics_template: {
+            reportBlocks: Array.isArray(blocksToSave) ? blocksToSave : reportBlocks,
+            headerMeta: metaToSave || headerMeta
+          }
+        })
+        .eq('id', pid);
+    } catch (_) {
+      // Colonna opzionale: ignora silenziosamente se non presente nello schema
+    }
+  };
+
+  const scheduleReportTemplateSync = (blocksToSave, metaToSave) => {
+    if (templateSyncTimerRef.current) clearTimeout(templateSyncTimerRef.current);
+    templateSyncTimerRef.current = setTimeout(() => {
+      syncReportTemplateToSupabase(blocksToSave, metaToSave);
+    }, 900);
+  };
+
+  // Inizializza e carica da localStorage (con fallback cloud) i metadati clinici dell'intestazione paziente
   useEffect(() => {
     if (!activePatientObj?.id) return;
     const metaKey = `acl_report_header_meta_v1_${activePatientObj.id}`;
@@ -4008,6 +4074,11 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [] }
       const saved = localStorage.getItem(metaKey);
       if (saved) {
         setHeaderMeta({ ...defaultMeta, ...JSON.parse(saved) });
+        return;
+      }
+      const cloudMeta = activePatientObj?.custom_metrics_template?.headerMeta;
+      if (cloudMeta && typeof cloudMeta === 'object') {
+        setHeaderMeta({ ...defaultMeta, ...cloudMeta });
         return;
       }
     } catch (e) {
@@ -4028,6 +4099,7 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [] }
         } catch (e) {
           console.warn(e);
         }
+        scheduleReportTemplateSync(reportBlocks, next);
       }
       return next;
     });
@@ -4050,8 +4122,14 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [] }
         if (!b || typeof b !== 'object') return;
         if (b.type === 'metric') {
           const matchDefault = DEFAULT_REPORT_CARDS.find((d) => d.id === b.id);
+          const LEGACY_BLOCK_TYPE_MAP = {
+            ISO_EXT: 'ISO_QUAD',
+            ISO_PUSH_LEG_EXT: 'ISO_QUAD',
+            ISO_PUSH_LEG_CURL: 'ISO_CURL'
+          };
+          const normalizedRawType = LEGACY_BLOCK_TYPE_MAP[b.testType] || b.testType;
           const inferredType =
-            b.testType ||
+            normalizedRawType ||
             matchDefault?.testType ||
             inferTestTypeFromParam(b.selectedParam, b.title);
           // Elimina eventuale doppio riquadro duplicato del CMJ Bipodalico
@@ -4075,7 +4153,13 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [] }
             cleanedTitle === 'Scheda Metrica Personalizzata' ||
             cleanedTitle === 'Metrica Personalizzata' ||
             cleanedTitle === 'CMJ Bilaterale' ||
-            cleanedTitle === 'Drop Jump Bilaterale';
+            cleanedTitle === 'Drop Jump Bilaterale' ||
+            cleanedTitle === 'ISO Push Quadricipite' ||
+            cleanedTitle === 'ISO Push Leg Curl (Hamstring)' ||
+            cleanedTitle === 'Iso Push Leg Ext' ||
+            cleanedTitle === 'Iso Push Leg Curl' ||
+            cleanedTitle === 'Knee Extension Seated (Quadricipite)' ||
+            cleanedTitle === 'Knee Flexion Prone (Ischiocrurali)';
           cleaned.push({
             ...b,
             testType: cat.id,
@@ -4150,6 +4234,12 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [] }
         }
       }
 
+      const cloudBlocks = activePatientObj?.custom_metrics_template?.reportBlocks;
+      if (Array.isArray(cloudBlocks) && cloudBlocks.length > 0) {
+        setReportBlocks(hydrateBlocksList(cloudBlocks));
+        return;
+      }
+
       // Migra eventuali note/checklist/workloads da v4 ma resetta le metric cards ai nuovi preset svincolati
       const savedV4 = localStorage.getItem(blocksKeyV4);
       if (savedV4) {
@@ -4178,7 +4268,7 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [] }
     setReportBlocks(buildDefaultReportBlocks(fallbackNote, opSide));
   }, [activePatientObj?.id]);
 
-  // Salva automaticamente l'ordine e il contenuto dei blocchi in localStorage a ogni modifica
+  // Salva automaticamente l'ordine e il contenuto dei blocchi in localStorage (+ sync cloud debounced)
   const persistBlocks = (nextBlocks) => {
     setReportBlocks(nextBlocks);
     if (activePatientObj?.id) {
@@ -4194,10 +4284,11 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [] }
       } catch (e) {
         console.warn(e);
       }
+      scheduleReportTemplateSync(nextBlocks, headerMeta);
     }
   };
 
-  // Caricamento diretto e sincronizzazione con la tabella `evaluations` di Supabase
+  // Caricamento diretto e sincronizzazione con `evaluations` e `patient_custom_metrics` di Supabase
   useEffect(() => {
     let isMounted = true;
     const fetchPatientEvaluations = async () => {
@@ -4219,22 +4310,49 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [] }
 
       setIsLoadingTests(true);
       try {
-        const { data, error } = await supabase
-          .from('evaluations')
-          .select('*')
-          .eq('patient_id', activePatientObj.id)
-          .order('data_valutazione', { ascending: true });
+        const [evalRes, pcmRows] = await Promise.all([
+          supabase
+            .from('evaluations')
+            .select('*')
+            .eq('patient_id', activePatientObj.id)
+            .order('data_valutazione', { ascending: true }),
+          fetchAllPatientCustomMetricsRows(activePatientObj.id)
+        ]);
+
+        const { data, error } = evalRes || {};
+        const byId = new Map();
+        localTests.forEach((t) => byId.set(String(t.id), { ...t }));
 
         if (!error && Array.isArray(data) && data.length > 0) {
           const mappedFromDb = data.map((row, idx) => createTestObject(row, activePatientObj.id, idx + 1));
-          const byId = new Map();
-          localTests.forEach((t) => byId.set(String(t.id), t));
-          mappedFromDb.forEach((t) => byId.set(String(t.id), t));
-          const merged = sortTestsByDate(Array.from(byId.values()));
-          if (isMounted) setSupabaseTests(merged);
-        } else {
-          if (isMounted) setSupabaseTests(sortTestsByDate(localTests));
+          mappedFromDb.forEach((dbTest) => {
+            const key = String(dbTest.id);
+            const existing = byId.get(key);
+            const mergedCustom = mergeCustomMetricsMaps(
+              existing?.custom_metrics,
+              dbTest?.custom_metrics
+            );
+            byId.set(key, {
+              ...(existing || {}),
+              ...dbTest,
+              custom_metrics: mergedCustom
+            });
+          });
         }
+
+        // Unisce eventuali metriche salvate nella tabella relazionale `patient_custom_metrics`
+        const enriched = Array.from(byId.values()).map((t) => {
+          const fromEvalId = pcmRows?.byEvalId?.[String(t.id)];
+          const fromSessionKey = pcmRows?.bySessionKey?.[String(t.session_id || t.id)];
+          let mergedCustom = mergeCustomMetricsMaps(t?.custom_metrics, fromSessionKey);
+          mergedCustom = mergeCustomMetricsMaps(mergedCustom, fromEvalId);
+          return {
+            ...t,
+            custom_metrics: mergedCustom
+          };
+        });
+
+        if (isMounted) setSupabaseTests(sortTestsByDate(enriched));
       } catch (err) {
         console.warn('Errore lettura evaluations da Supabase:', err);
         if (isMounted) setSupabaseTests(sortTestsByDate(localTests));
@@ -4274,6 +4392,7 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [] }
           .from('pazienti')
           .update(dbPatch)
           .eq('id', activePatientObj.id);
+        await syncReportTemplateToSupabase(reportBlocks, headerMeta);
       }
       setNotesSavedToast(true);
       setTimeout(() => setNotesSavedToast(false), 2500);

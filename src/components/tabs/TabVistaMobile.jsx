@@ -143,7 +143,7 @@ export default function TabVistaMobile({ patient }) {
           id: 1,
           severity: 'Rosso',
           title: `Deficit Forza Quadricipite LSI (${lastLsiQuad.toFixed(1)}%)`,
-          detail: `Forza dinamometrica Iso Push: ${lastQuadOp ?? 'N/D'}N (Arto Operato) vs ${lastQuadSano ?? 'N/D'}N (Arto Sano). Target Fase: ≥${targetLsi}%.`,
+          detail: `Forza dinamometrica Iso Quad 60°: ${lastQuadOp ?? 'N/D'}N (Arto Operato) vs ${lastQuadSano ?? 'N/D'}N (Arto Sano). Target Fase: ≥${targetLsi}%.`,
           actionPlan: 'Piano Azione: Potenziamento selettivo concentrico/eccentrico.'
         }] : []),
         {
@@ -197,7 +197,7 @@ export default function TabVistaMobile({ patient }) {
       target: `Target: >${targetLsi}%`, 
       pct: lastLsiQuad !== null ? Math.min(100, Math.round((lastLsiQuad / targetLsi) * 100)) : 0, 
       isOk: lastLsiQuad !== null && lastLsiQuad >= targetLsi, 
-      note: 'Iso Push Leg Extension' 
+      note: 'Iso Quad Strength Test 60°' 
     },
     { 
       id: 2, 
@@ -215,7 +215,7 @@ export default function TabVistaMobile({ patient }) {
       target: `Target: >${targetLsi}%`, 
       pct: lastLsiFlex !== null ? Math.min(100, Math.round((lastLsiFlex / targetLsi) * 100)) : 0, 
       isOk: lastLsiFlex !== null && lastLsiFlex >= targetLsi, 
-      note: 'Iso Push Leg Curl' 
+      note: 'Hamstring Prone 90°' 
     },
     { 
       id: 4, 

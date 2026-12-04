@@ -102,7 +102,7 @@ export default function TabDirettiveOperative({ patient, onSaveDirectives, onCha
             id: 1,
             severity: 'Rosso',
             title: 'Deficit Forza Quadricipite LSI (72.4%)',
-            description: 'Forza dinamometrica Iso Push SX 393N vs DX 543N.',
+            description: 'Forza dinamometrica Iso Quad Strength Test 60° SX 393N vs DX 543N.',
             actionPlan: 'Piano Azione: Potenziamento selettivo concentrico/eccentrico.'
           },
           {
@@ -399,7 +399,7 @@ export default function TabDirettiveOperative({ patient, onSaveDirectives, onCha
                 label: '+ Deficit Forza Quadricipite LSI < 80%', 
                 title: 'Deficit Forza Quadricipite LSI < 80%', 
                 severity: 'Rosso', 
-                description: 'Forza dinamometrica Iso Push con deficit dell\'arto operato.',
+                description: 'Forza dinamometrica Iso Quad Strength Test 60° con deficit dell\'arto operato.',
                 actionPlan: 'Potenziamento selettivo concentrico/eccentrico su Leg Extension.',
                 cls: 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
               },
