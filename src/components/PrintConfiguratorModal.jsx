@@ -3353,7 +3353,7 @@ function buildDefaultReportBlocks(initialFinalComment = '', operatedSide = 'DX')
 }
 
 // Textarea auto-espandibile senza altezza fissa né scroll interno
-function AutoResizeTextarea({ value, onChange, placeholder, className = '', minRows = 2 }) {
+function AutoResizeTextarea({ value, onChange, onBlur, placeholder, className = '', minRows = 2 }) {
   const ref = useRef(null);
 
   useEffect(() => {
@@ -3369,6 +3369,7 @@ function AutoResizeTextarea({ value, onChange, placeholder, className = '', minR
       rows={minRows}
       value={value}
       onChange={onChange}
+      onBlur={onBlur}
       placeholder={placeholder}
       style={{ height: 'auto', overflow: 'hidden' }}
       className={className}
@@ -4052,10 +4053,11 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [], 
   const [supabaseTests, setSupabaseTests] = useState([]);
   const [isLoadingTests, setIsLoadingTests] = useState(false);
 
-  // Stato salvataggio report su Supabase & localStorage
+  // Stato salvataggio report su Supabase & localStorage (draftReport separato dallo store globale)
   const [isSavingNotes, setIsSavingNotes] = useState(false);
   const [notesSavedToast, setNotesSavedToast] = useState(false);
   const [lastSavedTimeLabel, setLastSavedTimeLabel] = useState('');
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
 
   // Stato IKDC & Citazioni Scientifiche Modificabili
@@ -4095,24 +4097,44 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [], 
     return DEFAULT_BIBLIO_SOURCES;
   });
 
+  const wasModalOpenRef = useRef(false);
+  const prevPropPatientIdRef = useRef(patient?.id || '');
+  const lastHydratedKeyRef = useRef('');
+  const latestPatientsListRef = useRef(activePatients);
+  latestPatientsListRef.current = activePatients;
+
+  // Blocca selectedPatientId: aggiorna SOLO all'apertura del modal o al cambio esplicito del prop patient.id, MAI al refresh dell'array patients
   useEffect(() => {
+    const openedNow = isOpen && !wasModalOpenRef.current;
+    const propPatientChanged =
+      Boolean(patient?.id) && String(patient.id) !== String(prevPropPatientIdRef.current || '');
+    wasModalOpenRef.current = isOpen;
     if (patient?.id) {
-      setSelectedPatientId(patient.id);
-    } else if (activePatients.length > 0 && !selectedPatientId) {
-      setSelectedPatientId(activePatients[0].id);
+      prevPropPatientIdRef.current = patient.id;
     }
-  }, [patient?.id, patients]);
+    if (!isOpen) {
+      lastHydratedKeyRef.current = '';
+      return;
+    }
+    if (openedNow || propPatientChanged) {
+      if (patient?.id) {
+        setSelectedPatientId(patient.id);
+      } else if (latestPatientsListRef.current.length > 0 && !selectedPatientId) {
+        setSelectedPatientId(latestPatientsListRef.current[0].id);
+      }
+    } else if (!selectedPatientId && latestPatientsListRef.current.length > 0) {
+      setSelectedPatientId(latestPatientsListRef.current[0].id);
+    }
+  }, [isOpen, patient?.id]);
 
   const activePatientObj =
     activePatients.find((p) => String(p.id) === String(selectedPatientId)) ||
     (patient?.nome ? patient : activePatients[0]);
 
-  const templateSyncTimerRef = useRef(null);
   const toastTimerRef = useRef(null);
   const latestReportBlocksRef = useRef(reportBlocks);
   const latestHeaderMetaRef = useRef(headerMeta);
   const latestPatientObjRef = useRef(activePatientObj);
-  const pendingCloudSyncRef = useRef(null);
 
   useEffect(() => {
     latestReportBlocksRef.current = reportBlocks;
@@ -4134,6 +4156,16 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [], 
     sport: patObj?.sport || ''
   });
 
+  // Salvataggio silenzioso su solo localStorage all'uscita da un campo di testo (zero update globali/re-render)
+  const persistDraftQuietlyToLocalStorage = () => {
+    const pid = latestPatientObjRef.current?.id;
+    if (!pid) return;
+    writeAthleteReportConfig(pid, {
+      reportBlocks: latestReportBlocksRef.current,
+      headerMeta: latestHeaderMetaRef.current
+    });
+  };
+
   const flushReportConfigToCloud = async (pidInput, blocksToSave, metaToSave, showToast = false) => {
     const pid = pidInput || latestPatientObjRef.current?.id;
     if (!pid) return;
@@ -4152,13 +4184,6 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [], 
     if (finalMeta?.dataIntervento !== undefined) dbPatch.data_intervento = finalMeta.dataIntervento || null;
     if (finalMeta?.latoLesione) dbPatch.lato_lesione = finalMeta.latoLesione;
     if (finalMeta?.sport !== undefined) dbPatch.sport = finalMeta.sport || '';
-
-    if (typeof onPatientReportSaved === 'function') {
-      onPatientReportSaved(pid, {
-        ...dbPatch,
-        custom_metrics_template: templatePayload
-      });
-    }
 
     const isUuid =
       typeof pid === 'string' &&
@@ -4179,8 +4204,16 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [], 
       }
     }
 
+    if (typeof onPatientReportSaved === 'function') {
+      onPatientReportSaved(pid, {
+        ...dbPatch,
+        custom_metrics_template: templatePayload
+      });
+    }
+
     const savedAt = formatSavedTimeHHMM();
     setLastSavedTimeLabel(savedAt);
+    setHasUnsavedChanges(false);
     if (showToast) {
       setNotesSavedToast(true);
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
@@ -4188,122 +4221,54 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [], 
     }
   };
 
-  const scheduleAutoSave = (pidInput, blocksToSave, metaToSave) => {
-    const pid = pidInput || latestPatientObjRef.current?.id;
-    if (!pid) return;
-    const snapshotBlocks = Array.isArray(blocksToSave) ? blocksToSave : latestReportBlocksRef.current;
-    const snapshotMeta = metaToSave || latestHeaderMetaRef.current;
-
-    writeAthleteReportConfig(pid, {
-      reportBlocks: snapshotBlocks,
-      headerMeta: snapshotMeta
-    });
-
-    pendingCloudSyncRef.current = {
-      pid,
-      blocks: snapshotBlocks,
-      meta: snapshotMeta
-    };
-
-    if (templateSyncTimerRef.current) clearTimeout(templateSyncTimerRef.current);
-    templateSyncTimerRef.current = setTimeout(() => {
-      const pending = pendingCloudSyncRef.current;
-      pendingCloudSyncRef.current = null;
-      if (pending) {
-        flushReportConfigToCloud(pending.pid, pending.blocks, pending.meta, false);
-      }
-    }, 300);
-  };
-
-  const flushPendingAutoSaveNow = () => {
-    if (templateSyncTimerRef.current) {
-      clearTimeout(templateSyncTimerRef.current);
-      templateSyncTimerRef.current = null;
-    }
-    const pending = pendingCloudSyncRef.current;
-    pendingCloudSyncRef.current = null;
-    if (pending) {
-      flushReportConfigToCloud(pending.pid, pending.blocks, pending.meta, false);
-    }
-  };
-
-  // Scarica eventuale salvataggio in sospeso alla chiusura o cambio vista
+  // Hydration atomica del draftReport: rieseguita ESCLUSIVAMENTE quando cambia l'atleta selezionato o alla riapertura
   useEffect(() => {
-    if (!isOpen) {
-      flushPendingAutoSaveNow();
-    }
-    return () => {
-      flushPendingAutoSaveNow();
-    };
-  }, [isOpen, activePatientObj?.id]);
+    if (!isOpen) return;
+    const patObj = latestPatientObjRef.current;
+    if (!patObj?.id) return;
+    const pid = String(patObj.id);
+    const hydrationKey = `open::${pid}`;
+    if (lastHydratedKeyRef.current === hydrationKey) return;
+    lastHydratedKeyRef.current = hydrationKey;
 
-  // Ripristino (hydration) dell'intestazione clinica dell'atleta da reportConfig[athleteId] / fallback
-  useEffect(() => {
-    if (!activePatientObj?.id) return;
-    const pid = String(activePatientObj.id);
-    const metaKey = `acl_report_header_meta_v1_${pid}`;
-    const defaultMeta = buildBaseHeaderMeta(activePatientObj);
     setNotesSavedToast(false);
+    setHasUnsavedChanges(false);
+
+    // 1. Hydration Intestazione Clinica (headerMeta)
+    const metaKey = `acl_report_header_meta_v1_${pid}`;
+    const defaultMeta = buildBaseHeaderMeta(patObj);
+    let nextMeta = defaultMeta;
+    let savedUpdatedAt = '';
     try {
       const configEntry = readAthleteReportConfig(pid);
       if (configEntry?.headerMeta && typeof configEntry.headerMeta === 'object') {
-        const hydrated = { ...defaultMeta, ...configEntry.headerMeta };
-        latestHeaderMetaRef.current = hydrated;
-        setHeaderMeta(hydrated);
-        setLastSavedTimeLabel(
-          configEntry.updatedAt ? formatSavedTimeHHMM(new Date(configEntry.updatedAt)) : ''
-        );
-        return;
-      }
-      const saved = localStorage.getItem(metaKey);
-      if (saved) {
-        const hydrated = { ...defaultMeta, ...JSON.parse(saved) };
-        latestHeaderMetaRef.current = hydrated;
-        setHeaderMeta(hydrated);
-        setLastSavedTimeLabel('');
-        return;
-      }
-      const cloudMeta = activePatientObj?.custom_metrics_template?.headerMeta;
-      if (cloudMeta && typeof cloudMeta === 'object') {
-        const hydrated = { ...defaultMeta, ...cloudMeta };
-        latestHeaderMetaRef.current = hydrated;
-        setHeaderMeta(hydrated);
-        setLastSavedTimeLabel(
-          activePatientObj?.custom_metrics_template?.updatedAt
-            ? formatSavedTimeHHMM(new Date(activePatientObj.custom_metrics_template.updatedAt))
-            : ''
-        );
-        return;
+        nextMeta = { ...defaultMeta, ...configEntry.headerMeta };
+        savedUpdatedAt = configEntry.updatedAt || '';
+      } else {
+        const savedMeta = localStorage.getItem(metaKey);
+        if (savedMeta) {
+          nextMeta = { ...defaultMeta, ...JSON.parse(savedMeta) };
+        } else if (
+          patObj?.custom_metrics_template?.headerMeta &&
+          typeof patObj.custom_metrics_template.headerMeta === 'object'
+        ) {
+          nextMeta = { ...defaultMeta, ...patObj.custom_metrics_template.headerMeta };
+          savedUpdatedAt = patObj?.custom_metrics_template?.updatedAt || '';
+        }
       }
     } catch (e) {
       console.warn(e);
     }
-    setLastSavedTimeLabel('');
-    latestHeaderMetaRef.current = defaultMeta;
-    setHeaderMeta(defaultMeta);
-  }, [activePatientObj?.id, isOpen]);
+    latestHeaderMetaRef.current = nextMeta;
+    setHeaderMeta(nextMeta);
+    setLastSavedTimeLabel(savedUpdatedAt ? formatSavedTimeHHMM(new Date(savedUpdatedAt)) : '');
 
-  const updateHeaderMetaField = (field, value) => {
-    setHeaderMeta((prev) => {
-      const next = { ...prev, [field]: value };
-      latestHeaderMetaRef.current = next;
-      if (activePatientObj?.id) {
-        scheduleAutoSave(activePatientObj.id, latestReportBlocksRef.current, next);
-      }
-      return next;
-    });
-  };
-
-  // Carica la struttura ordinata e configurazione completa del report per atleta (reportConfig[athleteId])
-  useEffect(() => {
-    if (!activePatientObj?.id) return;
-    const pid = String(activePatientObj.id);
+    // 2. Hydration Blocchi Report (reportBlocks)
     const blocksKeyV5 = `acl_report_blocks_v5_${pid}`;
     const blocksKeyV4 = `acl_report_blocks_v4_${pid}`;
     const legacyNoteKey = `acl_report_notes_${pid}`;
-    const fallbackNote =
-      localStorage.getItem(legacyNoteKey) ?? activePatientObj.note_operative ?? '';
-    const opSide = resolveOperatedSideCode(activePatientObj);
+    const fallbackNote = localStorage.getItem(legacyNoteKey) ?? patObj.note_operative ?? '';
+    const opSide = resolveOperatedSideCode(patObj);
 
     const hydrateBlocksList = (rawList) => {
       let seenCmj = false;
@@ -4322,7 +4287,6 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [], 
             normalizedRawType ||
             matchDefault?.testType ||
             inferTestTypeFromParam(b.selectedParam, b.title);
-          // Elimina eventuale doppio riquadro duplicato del CMJ Bipodalico
           if (inferredType === 'CMJ_BILATERALE') {
             if (seenCmj) return;
             seenCmj = true;
@@ -4437,7 +4401,7 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [], 
         }
       }
 
-      const cloudBlocks = activePatientObj?.custom_metrics_template?.reportBlocks;
+      const cloudBlocks = patObj?.custom_metrics_template?.reportBlocks;
       if (Array.isArray(cloudBlocks) && cloudBlocks.length > 0) {
         const hydrated = hydrateBlocksList(cloudBlocks);
         latestReportBlocksRef.current = hydrated;
@@ -4445,7 +4409,6 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [], 
         return;
       }
 
-      // Migra eventuali note/checklist/workloads da v4 ma resetta le metric cards ai nuovi preset svincolati
       const savedV4 = localStorage.getItem(blocksKeyV4);
       if (savedV4) {
         const parsedV4 = JSON.parse(savedV4);
@@ -4474,28 +4437,43 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [], 
     const defaults = buildDefaultReportBlocks(fallbackNote, opSide);
     latestReportBlocksRef.current = defaults;
     setReportBlocks(defaults);
-  }, [activePatientObj?.id, isOpen]);
+  }, [selectedPatientId, isOpen]);
 
-  // Salva automaticamente ogni modifica dei blocchi su reportConfig[athleteId] (+ sync cloud 300ms debounce)
+  // Aggiorna SOLO la bozza locale (draftReport): nessun salvataggio su DB/global store durante la digitazione
+  const updateHeaderMetaField = (field, value) => {
+    setHeaderMeta((prev) => {
+      const next = { ...prev, [field]: value };
+      latestHeaderMetaRef.current = next;
+      return next;
+    });
+    setHasUnsavedChanges(true);
+  };
+
+  // Aggiorna SOLO la bozza locale (draftReport): nessun re-render globale o reset documento
   const persistBlocks = (nextBlocks) => {
     latestReportBlocksRef.current = nextBlocks;
     setReportBlocks(nextBlocks);
-    if (activePatientObj?.id) {
-      scheduleAutoSave(activePatientObj.id, nextBlocks, latestHeaderMetaRef.current);
-    }
+    setHasUnsavedChanges(true);
   };
+
+  const testsSignature = useMemo(() => {
+    const list = Array.isArray(activePatientObj?.tests) ? activePatientObj.tests : [];
+    return `${list.length}:${list.map((t) => String(t?.id || '')).join(',')}`;
+  }, [activePatientObj?.tests]);
 
   // Caricamento diretto e sincronizzazione con `evaluations` e `patient_custom_metrics` di Supabase
   useEffect(() => {
+    if (!isOpen) return;
     let isMounted = true;
+    const patObj = latestPatientObjRef.current;
     const fetchPatientEvaluations = async () => {
-      if (!activePatientObj?.id) {
+      if (!patObj?.id) {
         setSupabaseTests([]);
         return;
       }
 
-      const localTests = Array.isArray(activePatientObj.tests)
-        ? activePatientObj.tests.flat(Infinity).filter((t) => t && typeof t === 'object' && !Array.isArray(t))
+      const localTests = Array.isArray(patObj.tests)
+        ? patObj.tests.flat(Infinity).filter((t) => t && typeof t === 'object' && !Array.isArray(t))
         : [];
 
       if (!isSupabaseConfigured || !supabase) {
@@ -4507,13 +4485,13 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [], 
 
       setIsLoadingTests(true);
       try {
-        const [evalRes, pcmRows] = await Promise.all([
+      const [evalRes, pcmRows] = await Promise.all([
           supabase
             .from('evaluations')
             .select('*')
-            .eq('patient_id', activePatientObj.id)
+            .eq('patient_id', patObj.id)
             .order('data_valutazione', { ascending: true }),
-          fetchAllPatientCustomMetricsRows(activePatientObj.id)
+          fetchAllPatientCustomMetricsRows(patObj.id)
         ]);
 
         const { data, error } = evalRes || {};
@@ -4521,7 +4499,7 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [], 
         localTests.forEach((t) => byId.set(String(t.id), { ...t }));
 
         if (!error && Array.isArray(data) && data.length > 0) {
-          const mappedFromDb = data.map((row, idx) => createTestObject(row, activePatientObj.id, idx + 1));
+          const mappedFromDb = data.map((row, idx) => createTestObject(row, patObj.id, idx + 1));
           mappedFromDb.forEach((dbTest) => {
             const key = String(dbTest.id);
             const existing = byId.get(key);
@@ -4562,28 +4540,23 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [], 
     return () => {
       isMounted = false;
     };
-  }, [activePatientObj?.id, activePatientObj?.tests]);
+  }, [isOpen, selectedPatientId, testsSignature]);
 
   // Salvataggio esplicito completo ("Salva Report") di tutte le configurazioni atleta
   const handleSaveNotesToSupabase = async () => {
-    if (!activePatientObj?.id) return;
+    const pid = latestPatientObjRef.current?.id;
+    if (!pid) return;
     setIsSavingNotes(true);
     try {
-      if (templateSyncTimerRef.current) {
-        clearTimeout(templateSyncTimerRef.current);
-        templateSyncTimerRef.current = null;
-      }
-      pendingCloudSyncRef.current = null;
-
       const blocksSnap = latestReportBlocksRef.current;
       const metaSnap = latestHeaderMetaRef.current;
 
-      writeAthleteReportConfig(activePatientObj.id, {
+      writeAthleteReportConfig(pid, {
         reportBlocks: blocksSnap,
         headerMeta: metaSnap
       });
 
-      await flushReportConfigToCloud(activePatientObj.id, blocksSnap, metaSnap, true);
+      await flushReportConfigToCloud(pid, blocksSnap, metaSnap, true);
     } catch (e) {
       console.warn('Errore salvataggio report:', e);
     } finally {
@@ -4591,13 +4564,14 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [], 
     }
   };
 
-  // Seleziona automaticamente l'ultima sessione cronologica all'apertura o cambio paziente/storico
+  // Seleziona automaticamente l'ultima sessione cronologica solo se nessuna sessione valida è già selezionata
   useEffect(() => {
-    if (supabaseTests.length > 0) {
-      setSelectedSessionId(String(supabaseTests[supabaseTests.length - 1].id));
-    } else {
-      setSelectedSessionId('');
-    }
+    setSelectedSessionId((prev) => {
+      if (prev && supabaseTests.some((t) => String(t.id) === String(prev))) {
+        return prev;
+      }
+      return supabaseTests.length > 0 ? String(supabaseTests[supabaseTests.length - 1].id) : '';
+    });
   }, [isOpen, selectedPatientId, supabaseTests]);
 
   const selectedTest =
@@ -4606,19 +4580,20 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [], 
 
   // Sincronizza punteggio IKDC reale dal test o dal profilo paziente
   useEffect(() => {
-    if (activePatientObj) {
+    const patObj = latestPatientObjRef.current;
+    if (patObj) {
       const currentIkdc =
         selectedTest?.ikdc ??
         selectedTest?.ikdc_score ??
-        activePatientObj?.ikdc ??
-        activePatientObj?.aclrsi_score_iniziale;
+        patObj?.ikdc ??
+        patObj?.aclrsi_score_iniziale;
       if (currentIkdc !== undefined && currentIkdc !== null && currentIkdc !== '') {
         setIkdcScore(String(currentIkdc));
       } else {
         setIkdcScore('');
       }
     }
-  }, [selectedPatientId, selectedSessionId, selectedTest, activePatientObj]);
+  }, [selectedPatientId, selectedSessionId, selectedTest?.id]);
 
   // Isola completamente il report in stampa nascondendo #root tramite body.print-modal-open
   useEffect(() => {
@@ -5162,18 +5137,14 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [], 
 
   const handleConfirmResetBlocks = async () => {
     setConfirmResetOpen(false);
-    if (!activePatientObj?.id) return;
-    if (templateSyncTimerRef.current) {
-      clearTimeout(templateSyncTimerRef.current);
-      templateSyncTimerRef.current = null;
-    }
-    pendingCloudSyncRef.current = null;
+    const patObj = latestPatientObjRef.current;
+    if (!patObj?.id) return;
 
-    deleteAthleteReportConfig(activePatientObj.id);
-    const defaultMeta = buildBaseHeaderMeta(activePatientObj);
-    const defaultSide = resolveOperatedSideCode(defaultMeta.latoLesione || activePatientObj?.lato_lesione);
+    deleteAthleteReportConfig(patObj.id);
+    const defaultMeta = buildBaseHeaderMeta(patObj);
+    const defaultSide = resolveOperatedSideCode(defaultMeta.latoLesione || patObj?.lato_lesione);
     const defaultList = buildDefaultReportBlocks(
-      activePatientObj?.note_operative || DEFAULT_FINAL_COMMENT_TEXT,
+      patObj?.note_operative || DEFAULT_FINAL_COMMENT_TEXT,
       defaultSide
     );
 
@@ -5181,12 +5152,13 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [], 
     latestReportBlocksRef.current = defaultList;
     setHeaderMeta(defaultMeta);
     setReportBlocks(defaultList);
+    setHasUnsavedChanges(false);
 
-    writeAthleteReportConfig(activePatientObj.id, {
+    writeAthleteReportConfig(patObj.id, {
       reportBlocks: defaultList,
       headerMeta: defaultMeta
     });
-    await flushReportConfigToCloud(activePatientObj.id, defaultList, defaultMeta, true);
+    await flushReportConfigToCloud(patObj.id, defaultList, defaultMeta, true);
   };
 
   const handlePrint = () => {
@@ -5197,7 +5169,10 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [], 
   const hasBiblioBlock = reportBlocks.some((b) => b.type === 'bibliography');
 
   const modalContent = (
-    <div className="print-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-950/85 backdrop-blur-md overflow-y-auto font-sans print:static print:block print:bg-white print:text-black print:shadow-none print:p-0 print:m-0 print:border-0 print:backdrop-blur-none print:overflow-visible">
+    <div
+      onSubmit={(e) => e.preventDefault()}
+      className="print-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-950/85 backdrop-blur-md overflow-y-auto font-sans print:static print:block print:bg-white print:text-black print:shadow-none print:p-0 print:m-0 print:border-0 print:backdrop-blur-none print:overflow-visible"
+    >
       {/* MODAL WRAPPER CONTAINER */}
       <div className="w-full max-w-7xl bg-slate-900 border border-slate-700/80 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[94vh] print-modal-container print:bg-white print:text-black print:shadow-none print:border-0 print:rounded-none print:max-w-none print:max-h-none print:p-0 print:m-0 print:overflow-visible print:block">
         
@@ -5221,7 +5196,11 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [], 
           </div>
 
           <div className="flex items-center gap-2 flex-wrap justify-end">
-            {(notesSavedToast || lastSavedTimeLabel) && (
+            {hasUnsavedChanges ? (
+              <span className="px-2.5 py-1.5 rounded-xl font-bold text-[11px] flex items-center gap-1.5 border bg-amber-950/70 text-amber-300 border-amber-500/40">
+                <span>Modifiche locali non salvate</span>
+              </span>
+            ) : (notesSavedToast || lastSavedTimeLabel) ? (
               <span
                 className={`px-2.5 py-1.5 rounded-xl font-bold text-[11px] flex items-center gap-1.5 border transition-all ${
                   notesSavedToast
@@ -5234,14 +5213,14 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [], 
                   Modifiche salvate ✓{lastSavedTimeLabel ? ` ${lastSavedTimeLabel}` : ''}
                 </span>
               </span>
-            )}
+            ) : null}
 
             <button
               type="button"
               onClick={handleSaveNotesToSupabase}
               disabled={isSavingNotes}
               className="px-3.5 py-2 bg-cyan-600 hover:bg-cyan-500 disabled:opacity-60 text-white font-extrabold text-xs rounded-xl flex items-center gap-1.5 shadow-md shadow-cyan-500/20 transition-all cursor-pointer"
-              title="Forza il salvataggio immediato di tutta la configurazione del report per questo atleta"
+              title="Salva tutta la configurazione del report per questo atleta"
             >
               <Save className="w-4 h-4" />
               <span>{isSavingNotes ? 'Salvataggio...' : 'Salva Report'}</span>
@@ -5267,6 +5246,7 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [], 
             </button>
 
             <button
+              type="button"
               onClick={handlePrint}
               className="px-4 py-2 bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 hover:from-emerald-500 hover:to-cyan-500 text-white font-extrabold text-xs rounded-xl flex items-center gap-2 shadow-lg shadow-emerald-500/20 transition-all cursor-pointer"
             >
@@ -5275,6 +5255,7 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [], 
             </button>
 
             <button
+              type="button"
               onClick={onClose}
               className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white transition-colors cursor-pointer"
               title="Chiudi"
@@ -5345,7 +5326,10 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [], 
 
                 <select
                   value={selectedPatientId}
-                  onChange={(e) => setSelectedPatientId(e.target.value)}
+                  onChange={(e) => {
+                    if (hasUnsavedChanges) persistDraftQuietlyToLocalStorage();
+                    setSelectedPatientId(e.target.value);
+                  }}
                   className="w-full bg-slate-900 text-white font-bold text-xs border border-slate-700 rounded-xl p-2.5 focus:border-cyan-500 focus:outline-none cursor-pointer"
                 >
                   {activePatients.map((p) => (
@@ -5729,6 +5713,7 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [], 
                           minRows={isFinal ? 3 : 2}
                           value={block.content || ''}
                           onChange={(e) => handleUpdateBlockField(block.id, 'content', e.target.value)}
+                          onBlur={persistDraftQuietlyToLocalStorage}
                           placeholder={
                             isFinal
                               ? 'Scrivi il commento finale / conclusioni cliniche del Team...'
@@ -5792,6 +5777,7 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [], 
 
             {/* BUTTON STAMPA */}
             <button
+              type="button"
               onClick={handlePrint}
               className="w-full py-3 bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 hover:from-emerald-500 hover:to-cyan-500 text-white font-extrabold rounded-xl text-xs flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20 transition-all cursor-pointer"
             >
@@ -5863,6 +5849,7 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [], 
                       type="text"
                       value={headerMeta.sport}
                       onChange={(e) => updateHeaderMetaField('sport', e.target.value)}
+                      onBlur={persistDraftQuietlyToLocalStorage}
                       placeholder={activePatientObj?.sport || 'Sport'}
                       className="w-20 bg-transparent border-b border-dashed border-slate-300 focus:border-cyan-600 focus:outline-none font-bold text-slate-900 text-[8.5px] no-print"
                     />
@@ -5882,6 +5869,7 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [], 
                       max="160"
                       value={headerMeta.pesoKg}
                       onChange={(e) => updateHeaderMetaField('pesoKg', e.target.value)}
+                      onBlur={persistDraftQuietlyToLocalStorage}
                       className="w-10 bg-transparent border-b border-dashed border-slate-300 focus:border-cyan-600 focus:outline-none font-mono font-bold text-slate-900 text-center text-[8.5px] no-print"
                     />
                     <span className="no-print font-bold text-slate-700">kg</span>
@@ -5899,6 +5887,7 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [], 
                       list="graft-type-suggestions"
                       value={headerMeta.tipoInnesto}
                       onChange={(e) => updateHeaderMetaField('tipoInnesto', e.target.value)}
+                      onBlur={persistDraftQuietlyToLocalStorage}
                       placeholder="STG / BPTB / Quadricipitale..."
                       className="w-40 bg-transparent border-b border-dashed border-slate-300 focus:border-cyan-600 focus:outline-none font-bold text-slate-900 text-[8.5px] no-print"
                     />
@@ -5920,6 +5909,7 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [], 
                       type="date"
                       value={rawSurgeryDate ? String(rawSurgeryDate).slice(0, 10) : ''}
                       onChange={(e) => updateHeaderMetaField('dataIntervento', e.target.value)}
+                      onBlur={persistDraftQuietlyToLocalStorage}
                       className="bg-transparent border-b border-dashed border-slate-300 focus:border-cyan-600 focus:outline-none font-mono font-bold text-slate-900 text-[8px] no-print"
                     />
                     <strong className="hidden print-only-inline font-mono text-slate-900 print:text-black">
@@ -6146,6 +6136,7 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [], 
                           onChange={(e) =>
                             handleUpdateBlockField(block.id, 'content', e.target.value)
                           }
+                          onBlur={persistDraftQuietlyToLocalStorage}
                           placeholder={
                             isFinal
                               ? 'Digita qui il commento finale del Team, le conclusioni cliniche o le indicazioni per il ritorno in campo...'
