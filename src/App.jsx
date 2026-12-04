@@ -1,11 +1,16 @@
 import React, { useState, useEffect } from 'react';
-import { AuthProvider, useAuth } from './context/AuthContext';
+import {
+  AuthProvider,
+  useAuth,
+  isStaffInviteFlowActive
+} from './context/AuthContext';
 import Header from './components/Header';
 import Sidebar from './components/Sidebar';
 import Dashboard from './components/Dashboard';
 import PatientList from './components/PatientList';
 import PatientDetail from './components/PatientDetail';
 import ClientPortal from './components/ClientPortal';
+import StaffAccessView from './components/StaffAccessView';
 import SqlViewerModal from './components/SqlViewerModal';
 import PrintConfiguratorModal from './components/PrintConfiguratorModal';
 import { BibliografiaView } from './components/ModalLibreriaScientifica';
@@ -19,10 +24,13 @@ import {
 } from './lib/supabaseSync';
 
 function MainApp() {
-  const { user, role } = useAuth();
+  const { user, role, onStaffRoute } = useAuth();
   const [currentView, setCurrentView] = useState(() => {
     const params = new URLSearchParams(window.location.search);
     const hash = window.location.hash || '';
+    if (isStaffInviteFlowActive()) {
+      return 'dashboard';
+    }
     if (
       params.get('portal') === 'client' ||
       hash.includes('access_token=') ||
@@ -41,15 +49,22 @@ function MainApp() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const hash = window.location.hash || '';
-    if (
-      role === 'patient' ||
-      params.get('portal') === 'client' ||
-      hash.includes('access_token=') ||
-      hash.includes('type=magiclink')
-    ) {
-      setCurrentView('client-portal');
+    if (isStaffInviteFlowActive() || onStaffRoute) {
+      return;
     }
-  }, [role]);
+    if (params.get('portal') === 'client') {
+      setCurrentView('client-portal');
+      return;
+    }
+    if (role === 'patient') {
+      setCurrentView('client-portal');
+      return;
+    }
+    // Priorità assoluta Dashboard Operatore per Staff / ADMIN anche al rientro da Magic Link/OAuth
+    if (role !== 'patient' && (hash.includes('access_token=') || hash.includes('type=magiclink'))) {
+      setCurrentView('dashboard');
+    }
+  }, [role, onStaffRoute]);
 
   const [patients, setPatients] = useState([]);
   const [selectedPatient, setSelectedPatient] = useState(null);
@@ -70,8 +85,12 @@ function MainApp() {
   };
 
   useEffect(() => {
-    fetchPatientsFromCloud();
+    if (!onStaffRoute) {
+      fetchPatientsFromCloud();
+    }
+  }, [role, onStaffRoute]);
 
+  useEffect(() => {
     const channel = supabase
       .channel('public:pazienti')
       .on(
@@ -207,7 +226,11 @@ function MainApp() {
     await fetchPatientsFromCloud();
   };
 
-  if (currentView === 'client-portal' || role === 'patient') {
+  if (onStaffRoute) {
+    return <StaffAccessView />;
+  }
+
+  if (currentView === 'client-portal' || (role === 'patient' && !isStaffInviteFlowActive())) {
     const params = new URLSearchParams(window.location.search);
     let savedPatientId = null;
     try {
@@ -255,6 +278,7 @@ function MainApp() {
       <Header
         onToggleMobileSidebar={() => setMobileOpen(!mobileOpen)}
         currentView={currentView}
+        onSwitchToClientView={() => setCurrentView('client-portal')}
       />
 
       {dbErrorBanner && (

@@ -16,9 +16,13 @@ export default function SqlViewerModal({ isOpen, onClose }) {
 -- 1. Tabella staff_users e abilitazione RLS
 CREATE TABLE IF NOT EXISTS public.staff_users (
     email TEXT PRIMARY KEY,
+    user_id UUID DEFAULT NULL,
+    role TEXT DEFAULT 'staff',
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+ALTER TABLE public.staff_users ADD COLUMN IF NOT EXISTS user_id UUID DEFAULT NULL;
+ALTER TABLE public.staff_users ADD COLUMN IF NOT EXISTS role TEXT DEFAULT 'staff';
 ALTER TABLE public.staff_users ENABLE ROW LEVEL SECURITY;
 
 -- 2. Inserisci le email dei terapisti autorizzati
@@ -73,6 +77,30 @@ CREATE POLICY "staff_users_access_policy"
     FOR SELECT
     TO anon, authenticated
     USING (
+        LOWER(email) = LOWER((SELECT auth.email()))
+        OR (SELECT public.is_admin_or_therapist())
+    );
+
+DROP POLICY IF EXISTS "staff_users_self_upsert_insert" ON public.staff_users;
+CREATE POLICY "staff_users_self_upsert_insert"
+    ON public.staff_users
+    FOR INSERT
+    TO authenticated
+    WITH CHECK (
+        LOWER(email) = LOWER((SELECT auth.email()))
+        OR (SELECT public.is_admin_or_therapist())
+    );
+
+DROP POLICY IF EXISTS "staff_users_self_upsert_update" ON public.staff_users;
+CREATE POLICY "staff_users_self_upsert_update"
+    ON public.staff_users
+    FOR UPDATE
+    TO authenticated
+    USING (
+        LOWER(email) = LOWER((SELECT auth.email()))
+        OR (SELECT public.is_admin_or_therapist())
+    )
+    WITH CHECK (
         LOWER(email) = LOWER((SELECT auth.email()))
         OR (SELECT public.is_admin_or_therapist())
     );
