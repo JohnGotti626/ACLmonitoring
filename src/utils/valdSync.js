@@ -1,3 +1,4 @@
+import { supabase } from '../lib/supabase';
 import {
   createTestObject,
   saveCustomMetricsToSupabase,
@@ -148,43 +149,98 @@ export function resolvePatientValdProfileId(patient) {
   return String(patient.vald_profile_id || getCachedValdProfileId(patient.id) || '').trim();
 }
 
+async function callValdBackend(action, { method = 'GET', body = null } = {}) {
+  const apiUrl = `/api/vald/${action}`;
+  let primaryResp = null;
+  let primaryErr = null;
+
+  try {
+    primaryResp = await fetch(apiUrl, {
+      method,
+      credentials: 'same-origin',
+      ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {})
+    });
+    const ct = (primaryResp.headers.get('content-type') || '').toLowerCase();
+    if (ct.includes('application/json')) {
+      const json = await primaryResp.json().catch(() => ({}));
+      if (!primaryResp.ok || json?.ok === false) {
+        const causeSuffix = json?.cause ? ` (${json.cause})` : '';
+        throw new Error(
+          `${json?.error || `Errore VALD (${primaryResp.status})`}${causeSuffix}`
+        );
+      }
+      return json;
+    }
+    // Se l'host è statico senza /api (risposta HTML o 404), prova Edge Function Supabase `vald-proxy`
+    if (primaryResp.status !== 404 && !ct.includes('text/html')) {
+      const text = await primaryResp.text().catch(() => '');
+      throw new Error(`Risposta non valida da ${apiUrl} (HTTP ${primaryResp.status}): ${text.slice(0, 140)}`);
+    }
+  } catch (err) {
+    primaryErr = err;
+    if (primaryResp && primaryResp.ok === false && primaryResp.status !== 404) {
+      throw err;
+    }
+  }
+
+  // Fallback automatico verso Supabase Edge Function `vald-proxy` se attiva
+  const sbUrl = String(supabase?.supabaseUrl || '').replace(/\/+$/, '');
+  const sbKey = String(supabase?.supabaseKey || '').trim();
+  if (sbUrl && sbKey) {
+    try {
+      const edgeResp = await fetch(`${sbUrl}/functions/v1/vald-proxy?action=${encodeURIComponent(action)}`, {
+        method,
+        headers: {
+          apikey: sbKey,
+          Authorization: `Bearer ${sbKey}`,
+          ...(body ? { 'Content-Type': 'application/json' } : {})
+        },
+        ...(body ? { body: JSON.stringify(body) } : {})
+      });
+      const edgeJson = await edgeResp.json().catch(() => ({}));
+      if (edgeResp.ok && edgeJson?.ok !== false) {
+        return edgeJson;
+      }
+      if (edgeJson?.error) {
+        throw new Error(edgeJson.error);
+      }
+    } catch (edgeErr) {
+      if (primaryErr) {
+        throw new Error(
+          `${primaryErr.message || 'Backend /api/vald non raggiungibile'} — Edge fallback: ${edgeErr.message || edgeErr}`
+        );
+      }
+      throw edgeErr;
+    }
+  }
+
+  throw primaryErr || new Error(`Endpoint backend ${apiUrl} non disponibile in questo ambiente.`);
+}
+
 export async function checkValdConnectionStatus() {
   try {
-    const resp = await fetch('/api/vald/test-connection', {
-      method: 'GET',
-      credentials: 'same-origin'
-    });
-    if (!resp.ok) return { connected: false };
-    return await resp.json();
+    const data = await callValdBackend('test-connection', { method: 'GET' });
+    return data || { connected: false };
   } catch (_) {
     return { connected: false };
   }
 }
 
 export async function saveAndTestValdConnection({ clientId, clientSecret, tenantId }) {
-  const resp = await fetch('/api/vald/test-connection', {
+  const cleanPayload = {
+    clientId: String(clientId || '').trim(),
+    clientSecret: String(clientSecret || '').trim(),
+    tenantId: String(tenantId || '').trim()
+  };
+  return await callValdBackend('test-connection', {
     method: 'POST',
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ clientId, clientSecret, tenantId })
+    body: cleanPayload
   });
-  const data = await resp.json().catch(() => ({}));
-  if (!resp.ok || !data?.ok) {
-    throw new Error(data?.error || `Errore connessione VALD (HTTP ${resp.status})`);
-  }
-  return data;
 }
 
 export async function fetchValdProfiles() {
-  const resp = await fetch('/api/vald/profiles', {
-    method: 'GET',
-    credentials: 'same-origin'
-  });
-  const data = await resp.json().catch(() => ({}));
-  if (!resp.ok || !data?.ok) {
-    throw new Error(data?.error || `Impossibile caricare i profili VALD (HTTP ${resp.status})`);
-  }
-  return Array.isArray(data.profiles) ? data.profiles : [];
+  const data = await callValdBackend('profiles', { method: 'GET' });
+  return Array.isArray(data?.profiles) ? data.profiles : [];
 }
 
 export function matchValdProfileForPatient(patient, profiles = []) {
@@ -621,22 +677,15 @@ export async function syncValdTestsForPatient({ patient, valdProfileId, calcMode
   const bodyMass = Number(patient?.peso_kg ?? patient?.peso) || 75;
   const operatedLimb = resolveOperatedLimb(patient, 'DX');
 
-  const resp = await fetch('/api/vald/sync', {
+  const data = await callValdBackend('sync', {
     method: 'POST',
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
+    body: {
       profileId,
       existingValdTestIds,
       patientBodyMassKg: bodyMass,
       operatedLimb
-    })
+    }
   });
-
-  const data = await resp.json().catch(() => ({}));
-  if (!resp.ok || !data?.ok) {
-    throw new Error(data?.error || `Errore sincronizzazione VALD (HTTP ${resp.status})`);
-  }
 
   const records = Array.isArray(data.records) ? data.records : [];
   if (records.length === 0) {

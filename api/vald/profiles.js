@@ -2,6 +2,7 @@ import {
   VALD_PROFILES_BASE,
   VALD_FORCEDECKS_BASE,
   VALD_DYNAMO_BASE,
+  formatDetailedFetchError,
   resolveValdCredentials,
   valdApiFetch
 } from '../_valdCore.js';
@@ -44,7 +45,7 @@ export default async function handler(req, res) {
 
   try {
     const creds = await resolveValdCredentials(req);
-    if (!creds) {
+    if (!creds?.clientId || !creds?.clientSecret || !creds?.tenantId) {
       return res.status(401).json({
         ok: false,
         error: 'VALD Hub non configurato. Inserisci Client ID, Client Secret e Tenant ID.'
@@ -55,7 +56,6 @@ export default async function handler(req, res) {
     const candidateEndpoints = [
       `${VALD_PROFILES_BASE}/profiles?tenantId=${tid}`,
       `${VALD_FORCEDECKS_BASE}/v2019q3/teams/${tid}/athletes`,
-      `${VALD_FORCEDECKS_BASE}/athletes?tenantId=${tid}`,
       `${VALD_DYNAMO_BASE}/v2022q2/teams/${tid}/athletes`
     ];
 
@@ -66,7 +66,8 @@ export default async function handler(req, res) {
       try {
         const resp = await valdApiFetch(url, creds);
         if (!resp.ok) {
-          if (resp.status !== 404) errors.push(`${url} -> HTTP ${resp.status}`);
+          const errTxt = await resp.text().catch(() => '');
+          errors.push(`${url} -> HTTP ${resp.status}${errTxt ? ` (${errTxt.slice(0, 120)})` : ''}`);
           continue;
         }
         if (resp.status === 204) continue;
@@ -88,7 +89,7 @@ export default async function handler(req, res) {
           break;
         }
       } catch (e) {
-        errors.push(e?.message || 'Errore fetch profili');
+        errors.push(formatDetailedFetchError(e));
       }
     }
 
@@ -105,7 +106,9 @@ export default async function handler(req, res) {
   } catch (err) {
     return res.status(500).json({
       ok: false,
-      error: err?.message || 'Errore durante il caricamento dei profili VALD Hub.'
+      error: formatDetailedFetchError(err, 'Errore caricamento profili VALD Hub'),
+      cause: err?.cause?.message || null,
+      code: err?.cause?.code || null
     });
   }
 }

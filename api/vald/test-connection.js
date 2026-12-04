@@ -1,6 +1,8 @@
 import {
-  VALD_FORCEDECKS_BASE,
   VALD_PROFILES_BASE,
+  VALD_FORCEDECKS_BASE,
+  sanitizeCredentials,
+  formatDetailedFetchError,
   resolveValdCredentials,
   saveCredentialsToSupabase,
   setEncryptedCredentialsCookie,
@@ -15,24 +17,32 @@ export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
 
   if (req.method === 'GET') {
-    const creds = await resolveValdCredentials(req);
-    if (!creds) {
+    try {
+      const creds = await resolveValdCredentials(req);
+      if (!creds) {
+        return res.status(200).json({
+          connected: false,
+          hasCredentials: false,
+          source: null,
+          clientIdHint: '',
+          tenantId: ''
+        });
+      }
+      return res.status(200).json({
+        connected: true,
+        hasCredentials: true,
+        source: creds.source,
+        clientIdHint: maskIdentifier(creds.clientId),
+        tenantId: creds.tenantId,
+        updatedAt: creds.updatedAt || null
+      });
+    } catch (err) {
       return res.status(200).json({
         connected: false,
         hasCredentials: false,
-        source: null,
-        clientIdHint: '',
-        tenantId: ''
+        error: formatDetailedFetchError(err, 'Controllo stato VALD')
       });
     }
-    return res.status(200).json({
-      connected: true,
-      hasCredentials: true,
-      source: creds.source,
-      clientIdHint: maskIdentifier(creds.clientId),
-      tenantId: creds.tenantId,
-      updatedAt: creds.updatedAt || null
-    });
   }
 
   if (req.method === 'DELETE') {
@@ -48,53 +58,70 @@ export default async function handler(req, res) {
     const body = await readRequestJsonBody(req);
     const existingCreds = await resolveValdCredentials(req);
 
-    const clientId = String(body.clientId || existingCreds?.clientId || '').trim();
-    const clientSecret = String(body.clientSecret || existingCreds?.clientSecret || '').trim();
-    const tenantId = String(body.tenantId || existingCreds?.tenantId || '').trim();
+    const creds = sanitizeCredentials({
+      clientId: body.clientId || existingCreds?.clientId || '',
+      clientSecret: body.clientSecret || existingCreds?.clientSecret || '',
+      tenantId: body.tenantId || existingCreds?.tenantId || ''
+    });
 
-    if (!clientId || !clientSecret || !tenantId) {
+    if (!creds.clientId || !creds.clientSecret || !creds.tenantId) {
       return res.status(400).json({
         ok: false,
         connected: false,
-        error: 'Inserisci Client ID, Client Secret e Tenant ID.'
+        error: 'Inserisci Client ID, Client Secret e Tenant ID (nessun campo può essere vuoto).'
       });
     }
 
-    const creds = { clientId, clientSecret, tenantId };
-
-    // 1. Verifica OAuth2 verso security.valdperformance.com/connect/token
+    // 1. Autenticazione OAuth2 ufficiale su https://security.valdperformance.com/connect/token
     await getValdAccessToken(creds, true);
 
-    // 2. Verifica TenantId su endpoint EUW (ForceDecks / External Profiles)
-    let tenantVerified = false;
+    // 2. Verifica Tenant ID sugli endpoint ufficiali VALD Europa (Profiles / ForceDecks)
+    const tid = encodeURIComponent(creds.tenantId);
     const probeUrls = [
-      `${VALD_FORCEDECKS_BASE}/tests?tenantId=${encodeURIComponent(tenantId)}&modifiedFromUtc=${encodeURIComponent(
-        new Date(Date.now() - 86400_000).toISOString()
-      )}`,
-      `${VALD_PROFILES_BASE}/profiles?tenantId=${encodeURIComponent(tenantId)}`
+      `${VALD_PROFILES_BASE}/profiles?tenantId=${tid}`,
+      `${VALD_FORCEDECKS_BASE}/tests?tenantId=${tid}`
     ];
 
-    let lastProbeStatus = null;
+    let tenantVerified = false;
+    let lastStatus = null;
+    let lastBody = '';
+    const probeErrors = [];
+
     for (const probeUrl of probeUrls) {
       try {
         const probeResp = await valdApiFetch(probeUrl, creds);
-        lastProbeStatus = probeResp.status;
+        lastStatus = probeResp.status;
         if (probeResp.ok || probeResp.status === 204) {
           tenantVerified = true;
           break;
         }
-      } catch (_) {}
+        lastBody = await probeResp.text().catch(() => '');
+        probeErrors.push(`${probeUrl} -> HTTP ${probeResp.status}`);
+      } catch (probeErr) {
+        probeErrors.push(formatDetailedFetchError(probeErr));
+      }
     }
 
-    if (!tenantVerified && (lastProbeStatus === 401 || lastProbeStatus === 403)) {
-      return res.status(403).json({
-        ok: false,
-        connected: false,
-        error: `Token ottenuto, ma il Tenant ID (${maskIdentifier(tenantId)}) non risulta autorizzato (HTTP ${lastProbeStatus}).`
-      });
+    if (!tenantVerified) {
+      if (lastStatus === 401 || lastStatus === 403) {
+        return res.status(lastStatus).json({
+          ok: false,
+          connected: false,
+          error: `Token OAuth2 ottenuto, ma accesso al Tenant ID rifiutato (HTTP ${lastStatus})${
+            lastBody ? `: ${lastBody.slice(0, 180)}` : ''
+          }`
+        });
+      }
+      if (probeErrors.length > 0 && lastStatus === null) {
+        return res.status(502).json({
+          ok: false,
+          connected: false,
+          error: probeErrors.join(' | ')
+        });
+      }
     }
 
-    // 3. Salva credenziali lato server (Supabase + cookie HttpOnly cifrato AES-256-GCM) senza mai esporre clientSecret al frontend
+    // 3. Salva credenziali lato server (Supabase + cookie HttpOnly cifrato AES-256-GCM) senza mai esporre clientSecret
     const persistedInDb = await saveCredentialsToSupabase(creds);
     setEncryptedCredentialsCookie(res, creds);
 
@@ -102,15 +129,17 @@ export default async function handler(req, res) {
       ok: true,
       connected: true,
       persistedInDb,
-      clientIdHint: maskIdentifier(clientId),
-      tenantId,
+      clientIdHint: maskIdentifier(creds.clientId),
+      tenantId: creds.tenantId,
       message: 'Connesso a VALD Hub ✓'
     });
   } catch (err) {
     return res.status(400).json({
       ok: false,
       connected: false,
-      error: err?.message || 'Impossibile connettersi a VALD Hub.'
+      error: formatDetailedFetchError(err, 'Errore connessione VALD Hub'),
+      cause: err?.cause?.message || null,
+      code: err?.cause?.code || null
     });
   }
 }

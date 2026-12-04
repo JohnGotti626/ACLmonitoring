@@ -1,6 +1,7 @@
 import {
   VALD_FORCEDECKS_BASE,
   VALD_DYNAMO_BASE,
+  formatDetailedFetchError,
   resolveValdCredentials,
   readRequestJsonBody,
   valdApiFetch,
@@ -624,7 +625,7 @@ export default async function handler(req, res) {
       const resultDefsMap = await fetchForceDecksResultDefinitions(creds);
       const fdUrls = [
         `${VALD_FORCEDECKS_BASE}/tests?tenantId=${tid}&profileId=${pid}&modifiedFromUtc=${sinceEnc}`,
-        `${VALD_FORCEDECKS_BASE}/v2019q3/teams/${tid}/tests?profileId=${pid}&modifiedFromUtc=${sinceEnc}`
+        `${VALD_FORCEDECKS_BASE}/tests?tenantId=${tid}`
       ];
 
       let fdTests = [];
@@ -677,12 +678,13 @@ export default async function handler(req, res) {
         });
       }
     } catch (fdErr) {
-      warnings.push(`ForceDecks: ${fdErr?.message || 'errore'}`);
+      warnings.push(formatDetailedFetchError(fdErr, 'ForceDecks'));
     }
 
     // 2. DYNAMO EUW SYNC
     try {
       const dyUrls = [
+        `${VALD_DYNAMO_BASE}/tests?tenantId=${tid}`,
         `${VALD_DYNAMO_BASE}/v2022q2/teams/${tid}/tests?athleteId=${pid}&testFromUtc=${sinceEnc}`,
         `${VALD_DYNAMO_BASE}/v2022q2/teams/${tid}/tests?profileId=${pid}&modifiedFromUtc=${sinceEnc}`
       ];
@@ -729,7 +731,7 @@ export default async function handler(req, res) {
         allExtractedTrials.push(...dyTrials);
       }
     } catch (dyErr) {
-      warnings.push(`DynaMo: ${dyErr?.message || 'errore'}`);
+      warnings.push(formatDetailedFetchError(dyErr, 'DynaMo'));
     }
 
     // Raggruppa tutti i trials dello stesso giorno e stessa tipologia in un'unica valutazione giornaliera
@@ -756,7 +758,9 @@ export default async function handler(req, res) {
   } catch (err) {
     return res.status(500).json({
       ok: false,
-      error: err?.message || 'Errore sincronizzazione VALD Hub.'
+      error: formatDetailedFetchError(err, 'Errore sincronizzazione VALD Hub'),
+      cause: err?.cause?.message || null,
+      code: err?.cause?.code || null
     });
   }
 }

@@ -37,10 +37,15 @@ export default function ValdSettingsModal({ isOpen, onClose, initialStatus, onCo
     setSuccessMsg('');
     setIsTesting(true);
     try {
+      const cleanId = clientId.trim();
+      const cleanSecret = clientSecret.trim();
+      const cleanTenant = tenantId.trim();
+      setClientId(cleanId);
+      setTenantId(cleanTenant);
       const res = await saveAndTestValdConnection({
-        clientId: clientId.trim(),
-        clientSecret: clientSecret.trim(),
-        tenantId: tenantId.trim()
+        clientId: cleanId,
+        clientSecret: cleanSecret,
+        tenantId: cleanTenant
       });
       setSuccessMsg(res.message || 'Connesso a VALD Hub ✓');
       setClientSecret('');

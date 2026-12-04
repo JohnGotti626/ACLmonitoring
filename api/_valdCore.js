@@ -1,18 +1,34 @@
 import crypto from 'crypto';
 
 export const VALD_TOKEN_URL = 'https://security.valdperformance.com/connect/token';
-export const VALD_TOKEN_FALLBACK_URL = 'https://auth.prd.vald.com/oauth/token';
+export const VALD_PROFILES_BASE = 'https://prd-euw-api-externalprofile.valdperformance.com';
 export const VALD_FORCEDECKS_BASE = 'https://prd-euw-api-extforcedecks.valdperformance.com';
 export const VALD_DYNAMO_BASE = 'https://prd-euw-api-extdynamo.valdperformance.com';
-export const VALD_PROFILES_BASE = 'https://prd-euw-api-externalprofile.valdperformance.com';
-export const VALD_TENANTS_BASE = 'https://prd-euw-api-externaltenants.valdperformance.com';
 
 const COOKIE_NAME = 'vald_cfg';
 
-// Cache OAuth2 token e ResultDefinitions in memoria (riutilizzata su istanze serverless warm)
+// Cache OAuth2 token e ResultDefinitions in memoria (istanze warm)
 const tokenCache = new Map();
 const resultDefsCache = new Map();
 let memoryCredentialsBackup = null;
+
+export function formatDetailedFetchError(err, context = '') {
+  if (!err) return context ? `${context}: Errore sconosciuto` : 'Errore sconosciuto';
+  const baseMsg = err.message || String(err);
+  const causeMsg = err.cause?.message || '';
+  const causeCode = err.cause?.code || err.code || '';
+  const host = err.cause?.hostname ? ` [${err.cause.hostname}]` : '';
+  const causeParts = [causeCode, causeMsg].filter(Boolean).join(' — ');
+  const full = causeParts ? `${baseMsg} (${causeParts}${host})` : baseMsg;
+  return context ? `${context}: ${full}` : full;
+}
+
+export function sanitizeCredentials(raw = {}) {
+  const clientId = String(raw.clientId || '').trim();
+  const clientSecret = String(raw.clientSecret || '').trim();
+  const tenantId = String(raw.tenantId || '').trim();
+  return { clientId, clientSecret, tenantId };
+}
 
 function getEncryptionKey() {
   const rawSecret =
@@ -63,10 +79,11 @@ function parseCookies(req) {
 }
 
 export function setEncryptedCredentialsCookie(res, creds) {
+  const clean = sanitizeCredentials(creds);
   const sealed = encryptPayload({
-    clientId: creds.clientId,
-    clientSecret: creds.clientSecret,
-    tenantId: creds.tenantId,
+    clientId: clean.clientId,
+    clientSecret: clean.clientSecret,
+    tenantId: clean.tenantId,
     updatedAt: new Date().toISOString()
   });
   const isProd = process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL);
@@ -93,16 +110,19 @@ export function clearEncryptedCredentialsCookie(res) {
 }
 
 function getSupabaseServerConfig() {
-  const url =
+  const url = String(
     process.env.SUPABASE_URL ||
-    process.env.VITE_SUPABASE_URL ||
-    process.env.NEXT_PUBLIC_SUPABASE_URL ||
-    '';
-  const key =
+      process.env.VITE_SUPABASE_URL ||
+      process.env.NEXT_PUBLIC_SUPABASE_URL ||
+      ''
+  ).trim();
+  const key = String(
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.VITE_SUPABASE_ANON_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-    '';
+      process.env.VITE_SUPABASE_ANON_KEY ||
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+      ''
+  ).trim();
+  if (!url || !url.startsWith('http') || !key) return { url: '', key: '' };
   return { url: url.replace(/\/+$/, ''), key };
 }
 
@@ -110,20 +130,26 @@ async function readCredentialsFromSupabase() {
   const { url, key } = getSupabaseServerConfig();
   if (!url || !key) return null;
   try {
-    const resp = await fetch(`${url}/rest/v1/vald_integrations?id=eq.default&select=client_id,client_secret,tenant_id,updated_at`, {
-      headers: {
-        apikey: key,
-        Authorization: `Bearer ${key}`,
-        Accept: 'application/json'
+    const resp = await fetch(
+      `${url}/rest/v1/vald_integrations?id=eq.default&select=client_id,client_secret,tenant_id,updated_at`,
+      {
+        headers: {
+          apikey: key,
+          Authorization: `Bearer ${key}`,
+          Accept: 'application/json'
+        },
+        signal: AbortSignal.timeout(8000)
       }
-    });
+    );
     if (!resp.ok) return null;
     const rows = await resp.json();
     if (Array.isArray(rows) && rows[0]?.client_id && rows[0]?.client_secret && rows[0]?.tenant_id) {
       return {
-        clientId: String(rows[0].client_id).trim(),
-        clientSecret: String(rows[0].client_secret).trim(),
-        tenantId: String(rows[0].tenant_id).trim(),
+        ...sanitizeCredentials({
+          clientId: rows[0].client_id,
+          clientSecret: rows[0].client_secret,
+          tenantId: rows[0].tenant_id
+        }),
         updatedAt: rows[0].updated_at || null,
         source: 'database'
       };
@@ -133,10 +159,9 @@ async function readCredentialsFromSupabase() {
 }
 
 export async function saveCredentialsToSupabase(creds) {
+  const clean = sanitizeCredentials(creds);
   memoryCredentialsBackup = {
-    clientId: creds.clientId,
-    clientSecret: creds.clientSecret,
-    tenantId: creds.tenantId,
+    ...clean,
     updatedAt: new Date().toISOString(),
     source: 'memory'
   };
@@ -153,11 +178,12 @@ export async function saveCredentialsToSupabase(creds) {
       },
       body: JSON.stringify({
         id: 'default',
-        client_id: creds.clientId,
-        client_secret: creds.clientSecret,
-        tenant_id: creds.tenantId,
+        client_id: clean.clientId,
+        client_secret: clean.clientSecret,
+        tenant_id: clean.tenantId,
         updated_at: new Date().toISOString()
-      })
+      }),
+      signal: AbortSignal.timeout(8000)
     });
     return resp.ok;
   } catch (_) {
@@ -167,37 +193,38 @@ export async function saveCredentialsToSupabase(creds) {
 
 export async function resolveValdCredentials(req) {
   const dbCreds = await readCredentialsFromSupabase();
-  if (dbCreds) return dbCreds;
+  if (dbCreds?.clientId && dbCreds?.clientSecret && dbCreds?.tenantId) return dbCreds;
 
   const cookies = parseCookies(req);
   if (cookies[COOKIE_NAME]) {
     const decoded = decryptPayload(cookies[COOKIE_NAME]);
     if (decoded?.clientId && decoded?.clientSecret && decoded?.tenantId) {
       return {
-        clientId: String(decoded.clientId).trim(),
-        clientSecret: String(decoded.clientSecret).trim(),
-        tenantId: String(decoded.tenantId).trim(),
+        ...sanitizeCredentials(decoded),
         updatedAt: decoded.updatedAt || null,
         source: 'cookie'
       };
     }
   }
 
-  if (
-    process.env.VALD_CLIENT_ID &&
-    process.env.VALD_CLIENT_SECRET &&
-    process.env.VALD_TENANT_ID
-  ) {
+  const envCreds = sanitizeCredentials({
+    clientId: process.env.VALD_CLIENT_ID,
+    clientSecret: process.env.VALD_CLIENT_SECRET,
+    tenantId: process.env.VALD_TENANT_ID
+  });
+  if (envCreds.clientId && envCreds.clientSecret && envCreds.tenantId) {
     return {
-      clientId: String(process.env.VALD_CLIENT_ID).trim(),
-      clientSecret: String(process.env.VALD_CLIENT_SECRET).trim(),
-      tenantId: String(process.env.VALD_TENANT_ID).trim(),
+      ...envCreds,
       updatedAt: null,
       source: 'env'
     };
   }
 
-  if (memoryCredentialsBackup?.clientId && memoryCredentialsBackup?.clientSecret) {
+  if (
+    memoryCredentialsBackup?.clientId &&
+    memoryCredentialsBackup?.clientSecret &&
+    memoryCredentialsBackup?.tenantId
+  ) {
     return memoryCredentialsBackup;
   }
 
@@ -233,14 +260,16 @@ export async function readRequestJsonBody(req) {
 }
 
 /**
- * Richiede e mette in cache il token OAuth2 Client Credentials verso VALD Hub
+ * Richiede e mette in cache il token OAuth2 Client Credentials esclusivamente su
+ * https://security.valdperformance.com/connect/token
  */
-export async function getValdAccessToken(creds, forceRefresh = false) {
-  if (!creds?.clientId || !creds?.clientSecret) {
-    throw new Error('Credenziali VALD mancanti (Client ID / Client Secret).');
+export async function getValdAccessToken(credsInput, forceRefresh = false) {
+  const creds = sanitizeCredentials(credsInput);
+  if (!creds.clientId || !creds.clientSecret) {
+    throw new Error('Credenziali VALD mancanti: verifica Client ID e Client Secret.');
   }
 
-  const cacheKey = `${creds.clientId}::${creds.tenantId || ''}`;
+  const cacheKey = `${creds.clientId}::${creds.tenantId}`;
   const cached = tokenCache.get(cacheKey);
   if (!forceRefresh && cached && cached.expiresAt > Date.now() + 60_000) {
     return cached.accessToken;
@@ -252,35 +281,31 @@ export async function getValdAccessToken(creds, forceRefresh = false) {
     client_secret: creds.clientSecret
   });
 
-  let tokenResp = await fetch(VALD_TOKEN_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: formParams.toString()
-  });
-
-  if (!tokenResp.ok) {
-    const primaryErrText = await tokenResp.text().catch(() => '');
-    const authParams = new URLSearchParams({
-      grant_type: 'client_credentials',
-      client_id: creds.clientId,
-      client_secret: creds.clientSecret,
-      audience: 'vald-api-external'
-    });
-    const fallbackResp = await fetch(VALD_TOKEN_FALLBACK_URL, {
+  let tokenResp;
+  try {
+    tokenResp = await fetch(VALD_TOKEN_URL, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: authParams.toString()
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Accept: 'application/json'
+      },
+      body: formParams.toString(),
+      signal: AbortSignal.timeout(15000)
     });
-    if (!fallbackResp.ok) {
-      const fbErr = await fallbackResp.text().catch(() => '');
-      throw new Error(
-        `Autenticazione VALD rifiutata (${tokenResp.status}): ${primaryErrText || fbErr || 'Verifica Client ID e Client Secret'}`
-      );
-    }
-    tokenResp = fallbackResp;
+  } catch (networkErr) {
+    throw new Error(
+      formatDetailedFetchError(networkErr, `Connessione a ${VALD_TOKEN_URL} fallita`)
+    );
   }
 
-  const tokenData = await tokenResp.json();
+  if (!tokenResp.ok) {
+    const errText = await tokenResp.text().catch(() => '');
+    throw new Error(
+      `OAuth2 VALD rifiutato (HTTP ${tokenResp.status})${errText ? `: ${errText.slice(0, 220)}` : ''}`
+    );
+  }
+
+  const tokenData = await tokenResp.json().catch(() => null);
   if (!tokenData?.access_token) {
     throw new Error('Risposta OAuth2 VALD priva di access_token.');
   }
@@ -293,18 +318,32 @@ export async function getValdAccessToken(creds, forceRefresh = false) {
   return tokenData.access_token;
 }
 
-export async function valdApiFetch(url, creds, options = {}) {
+export async function valdApiFetch(url, credsInput, options = {}) {
+  const creds = sanitizeCredentials(credsInput);
+  if (!creds.tenantId) {
+    throw new Error('Tenant ID VALD mancante.');
+  }
+  if (!url || url.includes('undefined') || url.includes('null')) {
+    throw new Error(`URL endpoint VALD non valido: ${url}`);
+  }
+
   let token = await getValdAccessToken(creds, false);
-  const doFetch = (bearer) =>
-    fetch(url, {
-      method: options.method || 'GET',
-      headers: {
-        Authorization: `Bearer ${bearer}`,
-        TenantId: creds.tenantId,
-        Accept: 'application/json',
-        ...(options.headers || {})
-      }
-    });
+  const doFetch = async (bearer) => {
+    try {
+      return await fetch(url, {
+        method: options.method || 'GET',
+        headers: {
+          Authorization: `Bearer ${bearer}`,
+          TenantId: creds.tenantId,
+          Accept: 'application/json',
+          ...(options.headers || {})
+        },
+        signal: AbortSignal.timeout(20000)
+      });
+    } catch (networkErr) {
+      throw new Error(formatDetailedFetchError(networkErr, `Chiamata VALD (${url}) fallita`));
+    }
+  };
 
   let resp = await doFetch(token);
   if (resp.status === 401) {
@@ -314,7 +353,8 @@ export async function valdApiFetch(url, creds, options = {}) {
   return resp;
 }
 
-export async function fetchForceDecksResultDefinitions(creds) {
+export async function fetchForceDecksResultDefinitions(credsInput) {
+  const creds = sanitizeCredentials(credsInput);
   const cacheKey = `${creds.tenantId || 'default'}`;
   const cached = resultDefsCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
@@ -342,17 +382,10 @@ export async function fetchForceDecksResultDefinitions(creds) {
       if (list.length > 0) {
         list.forEach((def) => {
           const id = def.resultId ?? def.id;
-          if (id !== undefined && id !== null) {
-            byId.set(String(id), def);
-          }
-          if (def.resultIdString) {
-            byId.set(String(def.resultIdString).toUpperCase(), def);
-          }
+          if (id !== undefined && id !== null) byId.set(String(id), def);
+          if (def.resultIdString) byId.set(String(def.resultIdString).toUpperCase(), def);
         });
-        resultDefsCache.set(cacheKey, {
-          byId,
-          expiresAt: Date.now() + 3600_000
-        });
+        resultDefsCache.set(cacheKey, { byId, expiresAt: Date.now() + 3600_000 });
         break;
       }
     } catch (_) {}
