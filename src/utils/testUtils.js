@@ -1042,6 +1042,11 @@ export const createTestObject = (newValData, patientId, testIndex = 1) => {
     },
     vald_test_id: uniqueValdIds.length > 0 ? uniqueValdIds.join(',') : null,
     vald_test_ids: uniqueValdIds,
+    ...(newValData.vald_trial_groups &&
+    typeof newValData.vald_trial_groups === 'object' &&
+    Object.keys(newValData.vald_trial_groups).length > 0
+      ? { vald_trial_groups: newValData.vald_trial_groups }
+      : {}),
     custom_metrics: customMetricsClean,
     date: evalDateFormatted,
     data_valutazione: evalDateIso,
@@ -1218,6 +1223,14 @@ export function mergeTestIntoSession(existingSession, newPartialData, patientId)
     valutatore: newPartialData.valutatore || base.valutatore,
     vald_test_id: mergedValdIds.length > 0 ? mergedValdIds.join(',') : null,
     vald_test_ids: mergedValdIds,
+    ...(base.vald_trial_groups || incoming.vald_trial_groups
+      ? {
+          vald_trial_groups: {
+            ...(base.vald_trial_groups || {}),
+            ...(incoming.vald_trial_groups || {})
+          }
+        }
+      : {}),
     module_dates: {
       ...(base.module_dates || {}),
       ...(incoming.module_dates || {})
@@ -1363,13 +1376,14 @@ export function aggregateTestsIntoSessions(tests) {
 export async function saveTestToSupabase(newTest) {
   if (!isSupabaseConfigured || !newTest) return;
   try {
+    const { vald_trial_groups: _vtg, ...dbPayload } = newTest;
     const { data, error } = await supabase
       .from('evaluations')
-      .upsert([newTest], { onConflict: 'id' });
+      .upsert([dbPayload], { onConflict: 'id' });
     if (error) {
       const msg = String(error.message || '');
       if (error.code === 'PGRST204' || error.code === '42703' || msg.includes('vald_test_id')) {
-        const { vald_test_id: _v1, vald_test_ids: _v2, ...compatTest } = newTest;
+        const { vald_test_id: _v1, vald_test_ids: _v2, ...compatTest } = dbPayload;
         await supabase.from('evaluations').upsert([compatTest], { onConflict: 'id' });
         return;
       }

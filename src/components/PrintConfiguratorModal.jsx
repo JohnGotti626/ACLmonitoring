@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import LogoN from './LogoN';
 import ModalLibreriaScientifica, { DEFAULT_BIBLIO_SOURCES } from './ModalLibreriaScientifica';
+import ValdTrialsModal from './ValdTrialsModal';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import {
   createTestObject,
@@ -39,6 +40,11 @@ import {
   sortTestsByDate
 } from '../utils/testUtils';
 import {
+  VALD_CALC_MODES,
+  getDefaultValdCalcMode,
+  getSessionValdTrialsSummary,
+  persistSingleValdSession,
+  recalculateAllPatientValdSessions,
   resolvePatientValdProfileId,
   syncValdTestsForPatient
 } from '../utils/valdSync';
@@ -4065,6 +4071,8 @@ function PrintConfiguratorModalInner({
   const [isLoadingTests, setIsLoadingTests] = useState(false);
   const [isSyncingValdReport, setIsSyncingValdReport] = useState(false);
   const [valdSyncToast, setValdSyncToast] = useState('');
+  const [valdCalcModeReport, setValdCalcModeReport] = useState(() => getDefaultValdCalcMode());
+  const [valdTrialsModalOpen, setValdTrialsModalOpen] = useState(false);
   const autoValdReportSyncRef = useRef('');
 
   // Stato salvataggio report su Supabase & localStorage (draftReport separato dallo store globale)
@@ -4571,14 +4579,17 @@ function PrintConfiguratorModalInner({
       const baseTests = supabaseTests.length > 0 ? supabaseTests : patObj.tests || [];
       const res = await syncValdTestsForPatient({
         patient: { ...patObj, tests: baseTests },
-        valdProfileId: profileId
+        valdProfileId: profileId,
+        calcMode: valdCalcModeReport
       });
       if (res.importedCount > 0 && Array.isArray(res.updatedTests)) {
         setSupabaseTests(res.updatedTests);
         if (typeof onPatientReportSaved === 'function') {
           onPatientReportSaved(patObj.id, { tests: res.updatedTests });
         }
-        setValdSyncToast(`+${res.importedCount} test VALD importati ✓`);
+        setValdSyncToast(
+          `+${res.importedCount} sessioni VALD (${res.importedTrialsCount || res.importedCount} trials) importate ✓`
+        );
         setTimeout(() => setValdSyncToast(''), 4000);
       } else if (isManual) {
         setValdSyncToast('Test VALD già aggiornati ✓');
@@ -4592,6 +4603,34 @@ function PrintConfiguratorModalInner({
     } finally {
       setIsSyncingValdReport(false);
     }
+  };
+
+  const handleReportValdModeChange = async (nextMode) => {
+    setValdCalcModeReport(nextMode);
+    const patObj = latestPatientObjRef.current;
+    if (!patObj?.id) return;
+    const updated = await recalculateAllPatientValdSessions(patObj, supabaseTests, nextMode);
+    setSupabaseTests(updated);
+    if (typeof onPatientReportSaved === 'function') {
+      onPatientReportSaved(patObj.id, { tests: updated });
+    }
+    setValdSyncToast('Modalità calcolo VALD aggiornata ✓');
+    setTimeout(() => setValdSyncToast(''), 2500);
+  };
+
+  const handleSaveReportTrialsSession = async (updatedSess) => {
+    const patObj = latestPatientObjRef.current;
+    if (!patObj?.id || !updatedSess?.id) return;
+    const nextList = sortTestsByDate(
+      supabaseTests.map((t) => (String(t.id) === String(updatedSess.id) ? updatedSess : t))
+    );
+    setSupabaseTests(nextList);
+    if (typeof onPatientReportSaved === 'function') {
+      onPatientReportSaved(patObj.id, { tests: nextList });
+    }
+    await persistSingleValdSession(patObj.id, updatedSess);
+    setValdSyncToast('Report A4 aggiornato con i tentativi selezionati ✓');
+    setTimeout(() => setValdSyncToast(''), 3000);
   };
 
   // Importazione automatica in background all'apertura del Report per atleta abbinato su VALD Hub
@@ -5448,6 +5487,37 @@ function PrintConfiguratorModalInner({
                     <option value="">Nessun test registrato per questo paziente</option>
                   )}
                 </select>
+                {(() => {
+                  const selSummary = getSessionValdTrialsSummary(selectedTest);
+                  const hasAnyVald =
+                    selSummary.totalTrials > 0 ||
+                    supabaseTests.some((s) => getSessionValdTrialsSummary(s).totalTrials > 0);
+                  if (!hasAnyVald) return null;
+                  return (
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                      <select
+                        value={valdCalcModeReport}
+                        onChange={(e) => handleReportValdModeChange(e.target.value)}
+                        className="flex-1 min-w-[140px] bg-slate-900 text-cyan-200 border border-slate-700 rounded-lg px-2 py-1 text-[10px] font-bold cursor-pointer focus:border-cyan-500 focus:outline-none"
+                      >
+                        {VALD_CALC_MODES.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.label}
+                          </option>
+                        ))}
+                      </select>
+                      {selSummary.totalTrials > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setValdTrialsModalOpen(true)}
+                          className="px-2.5 py-1 rounded-lg bg-cyan-950 hover:bg-cyan-900 text-cyan-300 border border-cyan-500/40 text-[10px] font-extrabold cursor-pointer shrink-0"
+                        >
+                          {selSummary.totalTrials} tentativi rilevati
+                        </button>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             </div>
 
@@ -6387,6 +6457,14 @@ function PrintConfiguratorModalInner({
         onResetCitations={handleResetCitations}
         sources={biblioSources}
         onSaveLibrary={(updatedSources) => setBiblioSources(updatedSources)}
+      />
+
+      <ValdTrialsModal
+        isOpen={valdTrialsModalOpen}
+        onClose={() => setValdTrialsModalOpen(false)}
+        session={selectedTest}
+        patient={activePatientObj}
+        onSaveUpdatedSession={handleSaveReportTrialsSession}
       />
     </div>
   );

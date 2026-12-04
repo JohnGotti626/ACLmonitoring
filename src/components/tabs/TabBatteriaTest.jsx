@@ -19,6 +19,7 @@ import {
   Link2
 } from 'lucide-react';
 import ModalNuovaValutazione from '../ModalNuovaValutazione';
+import ValdTrialsModal from '../ValdTrialsModal';
 import GraficoMultimetrica from '../GraficoMultimetrica';
 import {
   createTestObject,
@@ -38,6 +39,11 @@ import {
   hideCustomMetricInSupabase
 } from '../../utils/testUtils';
 import {
+  VALD_CALC_MODES,
+  getDefaultValdCalcMode,
+  getSessionValdTrialsSummary,
+  persistSingleValdSession,
+  recalculateAllPatientValdSessions,
   resolvePatientValdProfileId,
   syncValdTestsForPatient
 } from '../../utils/valdSync';
@@ -516,6 +522,8 @@ export default function TabBatteriaTest({
   const [groupByReportSession, setGroupByReportSession] = useState(true);
   const [activeSubTab, setActiveSubTab] = useState('CMJ_BILATERAL');
   const [sessionToDelete, setSessionToDelete] = useState(null);
+  const [trialsModalSession, setTrialsModalSession] = useState(null);
+  const [valdCalcMode, setValdCalcMode] = useState(() => getDefaultValdCalcMode());
   const [isSyncingVald, setIsSyncingVald] = useState(false);
   const [valdSyncBanner, setValdSyncBanner] = useState('');
   const autoValdSyncRef = React.useRef('');
@@ -645,7 +653,8 @@ export default function TabBatteriaTest({
     try {
       const res = await syncValdTestsForPatient({
         patient: { ...patient, tests: testsHistory },
-        valdProfileId: pidProfile
+        valdProfileId: pidProfile,
+        calcMode: valdCalcMode
       });
       if (res.importedCount > 0 && Array.isArray(res.updatedTests)) {
         setTestsHistory(res.updatedTests);
@@ -655,7 +664,9 @@ export default function TabBatteriaTest({
         if (typeof onSaveTest === 'function') {
           onSaveTest(res.updatedTests);
         }
-        setValdSyncBanner(`+${res.importedCount} nuovi test importati da VALD Hub ✓`);
+        setValdSyncBanner(
+          `+${res.importedCount} sessioni VALD (${res.importedTrialsCount || res.importedCount} tentativi) importate ✓`
+        );
         setTimeout(() => setValdSyncBanner(''), 4000);
       } else if (isManual) {
         setValdSyncBanner('VALD Hub già aggiornato ✓');
@@ -668,6 +679,47 @@ export default function TabBatteriaTest({
       }
     } finally {
       setIsSyncingVald(false);
+    }
+  };
+
+  const handleGlobalValdCalcModeChange = async (nextMode) => {
+    setValdCalcMode(nextMode);
+    const updated = await recalculateAllPatientValdSessions(patient, testsHistory, nextMode);
+    setTestsHistory(updated);
+    if (typeof onSaveTest === 'function') {
+      onSaveTest(updated);
+    }
+    const modeLabel = VALD_CALC_MODES.find((m) => m.id === nextMode)?.label || nextMode;
+    setValdSyncBanner(`Calcolo VALD aggiornato: ${modeLabel} ✓`);
+    setTimeout(() => setValdSyncBanner(''), 3000);
+  };
+
+  const handleSaveUpdatedTrialsSession = async (updatedSess) => {
+    if (!updatedSess?.id) return;
+    const nextList = sortTestsByDate(
+      testsHistory.map((t) => (String(t.id) === String(updatedSess.id) ? updatedSess : t))
+    );
+    setTestsHistory(nextList);
+    if (typeof onSaveTest === 'function') {
+      onSaveTest(nextList);
+    }
+    await persistSingleValdSession(patient?.id, updatedSess);
+    setValdSyncBanner('Tentativi VALD aggiornati su grafici e Report A4 ✓');
+    setTimeout(() => setValdSyncBanner(''), 3500);
+  };
+
+  const subTabToValdCategory = (subTab) => {
+    switch (subTab) {
+      case 'CMJ_BILATERAL':
+        return 'CMJ_BILATERALE';
+      case 'CMJ_SL':
+        return 'SL_CMJ';
+      case 'DJ_BILATERAL':
+        return 'DJ_BILATERALE';
+      case 'DJ_SL':
+        return 'SL_DJ';
+      default:
+        return null;
     }
   };
 
@@ -1628,21 +1680,39 @@ export default function TabBatteriaTest({
             </div>
 
             <div className="flex flex-wrap items-center gap-2 self-start xl:self-auto print:hidden">
-              {(valdConnected || linkedValdProfileId) && (
-                <button
-                  type="button"
-                  disabled={isSyncingVald}
-                  onClick={() => handleSyncValdNow(true)}
-                  title={
-                    linkedValdProfileId
-                      ? 'Scarica automaticamente nuovi test ForceDecks / DynaMo da VALD Hub'
-                      : 'Abbina un profilo VALD in Modifica Anagrafica'
-                  }
-                  className="px-3.5 py-2 bg-emerald-100/80 hover:bg-emerald-200/70 disabled:opacity-60 text-emerald-900 border border-emerald-300/60 font-bold rounded-xl text-xs flex items-center gap-1.5 transition-all cursor-pointer shrink-0 shadow-none"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 text-emerald-800 ${isSyncingVald ? 'animate-spin' : ''}`} />
-                  <span>{isSyncingVald ? 'Sincronizzazione...' : 'Sincronizza ora'}</span>
-                </button>
+              {(valdConnected ||
+                linkedValdProfileId ||
+                testsHistory.some((s) => getSessionValdTrialsSummary(s).totalTrials > 0)) && (
+                <>
+                  <select
+                    value={valdCalcMode}
+                    onChange={(e) => handleGlobalValdCalcModeChange(e.target.value)}
+                    title="Modalità di calcolo automatico sui tentativi (trials) VALD Hub"
+                    className="px-2.5 py-2 bg-white border border-stone-300 text-slate-800 font-bold rounded-xl text-xs cursor-pointer focus:border-blue-600 focus:outline-none"
+                  >
+                    {VALD_CALC_MODES.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        VALD: {m.label}
+                      </option>
+                    ))}
+                  </select>
+                  {(valdConnected || linkedValdProfileId) && (
+                    <button
+                      type="button"
+                      disabled={isSyncingVald}
+                      onClick={() => handleSyncValdNow(true)}
+                      title={
+                        linkedValdProfileId
+                          ? 'Scarica automaticamente nuovi test ForceDecks / DynaMo da VALD Hub'
+                          : 'Abbina un profilo VALD in Modifica Anagrafica'
+                      }
+                      className="px-3.5 py-2 bg-emerald-100/80 hover:bg-emerald-200/70 disabled:opacity-60 text-emerald-900 border border-emerald-300/60 font-bold rounded-xl text-xs flex items-center gap-1.5 transition-all cursor-pointer shrink-0 shadow-none"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 text-emerald-800 ${isSyncingVald ? 'animate-spin' : ''}`} />
+                      <span>{isSyncingVald ? 'Sincronizzazione...' : 'Sincronizza ora'}</span>
+                    </button>
+                  )}
+                </>
               )}
 
               {activeTest && (
@@ -1775,6 +1845,25 @@ export default function TabBatteriaTest({
                             <span>{t.aggregatedCount} rilevazioni</span>
                           </div>
                         )}
+                        {(() => {
+                          const vSummary = getSessionValdTrialsSummary(t);
+                          if (vSummary.totalTrials <= 0) return null;
+                          return (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedTestId(t.id);
+                                setTrialsModalSession(t);
+                              }}
+                              title="Clicca per aprire il Dettaglio Tentativi (Trials) e scegliere Best, Media o escludere salti di riscaldamento"
+                              className="mt-1 mx-auto flex items-center justify-center gap-1 px-2 py-0.5 rounded-full bg-blue-100 hover:bg-blue-200 border border-blue-300 text-[9.5px] text-blue-900 font-sans font-extrabold transition-colors cursor-pointer print:hidden"
+                            >
+                              <Link2 className="w-2.5 h-2.5 shrink-0" />
+                              <span>{vSummary.totalTrials} tentativi rilevati</span>
+                            </button>
+                          );
+                        })()}
                       </th>
                     );
                   })}
@@ -2250,6 +2339,15 @@ export default function TabBatteriaTest({
         initialData={editingTest}
         initialModule={initialModalModule}
         onSaveEvaluation={handleModalSave}
+      />
+
+      <ValdTrialsModal
+        isOpen={Boolean(trialsModalSession)}
+        onClose={() => setTrialsModalSession(null)}
+        session={trialsModalSession}
+        initialCategory={subTabToValdCategory(activeSubTab)}
+        patient={patient}
+        onSaveUpdatedSession={handleSaveUpdatedTrialsSession}
       />
 
     </div>

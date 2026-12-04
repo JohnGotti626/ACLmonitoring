@@ -1,6 +1,5 @@
 import {
   createTestObject,
-  mergeTestIntoSession,
   saveCustomMetricsToSupabase,
   saveTestToSupabase,
   sortTestsByDate,
@@ -8,6 +7,107 @@ import {
 } from './testUtils';
 
 const VALD_PROFILE_MAP_KEY = 'acl_vald_profile_map_v1';
+const VALD_CALC_MODE_KEY = 'acl_vald_calc_mode_v1';
+
+export const VALD_CATEGORY_META = {
+  CMJ_BILATERALE: { label: 'CMJ Bipodalico', module: 'CMJ_BILATERAL', customKey: 'CMJ_BILATERALE' },
+  SL_CMJ: { label: 'Single Leg CMJ', module: 'CMJ_SL', customKey: 'CMJ_MONOPODALICO' },
+  DJ_BILATERALE: { label: 'Drop Jump Bipodalico', module: 'DJ_BILATERAL', customKey: 'RSI_DROP_JUMP' },
+  SL_DJ: { label: 'SL Drop Jump', module: 'DJ_SL', customKey: 'SL_DROP_JUMP' },
+  ISO_QUAD: { label: 'Iso Quad Strength Test 60°', module: 'ISO_EXT', customKey: 'ISO_PUSH_LEG_EXT' },
+  ISO_CURL: { label: 'Hamstring Prone 90°', module: 'ISO_CURL', customKey: 'ISO_PUSH_LEG_CURL' }
+};
+
+export const VALD_CALC_MODES = [
+  { id: 'best', label: 'Miglior Tentativo (Best)' },
+  { id: 'top3_mean', label: 'Media dei Migliori 3 (Top 3 Mean)' },
+  { id: 'manual', label: 'Selezione Manuale Tentativi' }
+];
+
+const CATEGORY_RAW_FIELDS = {
+  CMJ_BILATERALE: [
+    'jump_height_cm',
+    'jumpHeight',
+    'altezza_salto',
+    'rsi_cmj',
+    'rsiCmj',
+    'rsi_mod',
+    'peak_power_w',
+    'peakPower',
+    'potenza_picco',
+    'contraction_time_ms',
+    'contractionTime',
+    'tempo_contrazione',
+    'conc_impulse_sx',
+    'concImpulseSX',
+    'conc_impulse_dx',
+    'concImpulseDX',
+    'ecc_braking_rfd',
+    'eccBrakingRfd',
+    'ecc_braking_sx',
+    'eccBrakingSX',
+    'ecc_braking_dx',
+    'eccBrakingDX'
+  ],
+  SL_CMJ: [
+    'sl_cmj_height_sx',
+    'slCmjHeightSX',
+    'sl_cmj_height_dx',
+    'slCmjHeightDX',
+    'sl_cmj_peak_power_sx',
+    'slCmjPeakPowerSX',
+    'sl_cmj_peak_power_dx',
+    'slCmjPeakPowerDX',
+    'sl_cmj_ecc_impulse_sx',
+    'slCmjEccImpulseSX',
+    'sl_cmj_ecc_impulse_dx',
+    'slCmjEccImpulseDX',
+    'sl_cmj_ct_sx',
+    'slCmjCtSX',
+    'sl_cmj_ct_dx',
+    'slCmjCtDX'
+  ],
+  DJ_BILATERALE: [
+    'dj_rsi',
+    'rsiDropJump',
+    'djRSI',
+    'dj_contact_time',
+    'djContactTime',
+    'dj_jump_height',
+    'djJumpHeight'
+  ],
+  SL_DJ: [
+    'sl_dj_rsi_sx',
+    'slDjRsiSX',
+    'sl_dj_rsi_dx',
+    'slDjRsiDX',
+    'sl_dj_ct_sx',
+    'slDjCtSX',
+    'sl_dj_ct_dx',
+    'slDjCtDX',
+    'sl_dj_height_sx',
+    'slDjHeightSX',
+    'sl_dj_height_dx',
+    'slDjHeightDX'
+  ],
+  ISO_QUAD: ['iso_leg_ext_sx', 'quadSano', 'iso_leg_ext_dx', 'quadOp'],
+  ISO_CURL: ['iso_leg_curl_sx', 'flexSano', 'iso_leg_curl_dx', 'flexOp']
+};
+
+export function getDefaultValdCalcMode() {
+  try {
+    const v = localStorage.getItem(VALD_CALC_MODE_KEY);
+    if (v === 'best' || v === 'top3_mean' || v === 'manual') return v;
+  } catch (_) {}
+  return 'best';
+}
+
+export function setDefaultValdCalcMode(mode) {
+  if (mode !== 'best' && mode !== 'top3_mean' && mode !== 'manual') return;
+  try {
+    localStorage.setItem(VALD_CALC_MODE_KEY, mode);
+  } catch (_) {}
+}
 
 function normalizeNameStr(str) {
   return String(str || '')
@@ -123,6 +223,15 @@ export function collectExistingValdTestIds(patient) {
         if (id) set.add(String(id).trim());
       });
     }
+    if (t.vald_trial_groups && typeof t.vald_trial_groups === 'object') {
+      Object.values(t.vald_trial_groups).forEach((grp) => {
+        if (Array.isArray(grp?.trials)) {
+          grp.trials.forEach((tr) => {
+            if (tr?.valdTestId) set.add(String(tr.valdTestId).trim());
+          });
+        }
+      });
+    }
   });
   if (patient?.id) {
     try {
@@ -145,12 +254,369 @@ function recordImportedValdTestIds(patientId, newIds = []) {
   } catch (_) {}
 }
 
-export async function syncValdTestsForPatient({ patient, valdProfileId }) {
+function roundVal(n, dec = 1) {
+  if (n === null || n === undefined || !Number.isFinite(n)) return null;
+  return Number(n.toFixed(dec));
+}
+
+function getFieldDecimals(fieldKey) {
+  const k = fieldKey.toLowerCase();
+  if (k.includes('rsi')) return 2;
+  if (k.includes('_ct_') || k.includes('contraction') || k.includes('contact') || k.includes('rfd')) {
+    return 0;
+  }
+  return 1;
+}
+
+function averageSelectedTrials(trialsList = []) {
+  if (!Array.isArray(trialsList) || trialsList.length === 0) {
+    return { metrics: {}, customMetricsMap: {} };
+  }
+  const sums = {};
+  const counts = {};
+  const customAcc = {};
+
+  trialsList.forEach((tr) => {
+    Object.entries(tr.metrics || {}).forEach(([k, val]) => {
+      const n = Number(val);
+      if (val !== null && val !== undefined && Number.isFinite(n)) {
+        sums[k] = (sums[k] || 0) + n;
+        counts[k] = (counts[k] || 0) + 1;
+      }
+    });
+    (tr.customMetricsList || []).forEach((cm) => {
+      if (!cm?.testType || !cm?.metric_name) return;
+      const ck = `${cm.testType}::${cm.metric_name}`;
+      if (!customAcc[ck]) {
+        customAcc[ck] = {
+          testType: cm.testType,
+          metric_name: cm.metric_name,
+          unit: cm.unit || '',
+          is_bilateral_lr: Boolean(cm.is_bilateral_lr),
+          sxSum: 0,
+          sxCount: 0,
+          dxSum: 0,
+          dxCount: 0
+        };
+      }
+      const bucket = customAcc[ck];
+      const sxN = Number(cm.metric_value_sx);
+      if (cm.metric_value_sx !== null && cm.metric_value_sx !== undefined && Number.isFinite(sxN)) {
+        bucket.sxSum += sxN;
+        bucket.sxCount += 1;
+      }
+      const dxN = Number(cm.metric_value_dx);
+      if (cm.metric_value_dx !== null && cm.metric_value_dx !== undefined && Number.isFinite(dxN)) {
+        bucket.dxSum += dxN;
+        bucket.dxCount += 1;
+      }
+    });
+  });
+
+  const metrics = {};
+  Object.keys(sums).forEach((k) => {
+    metrics[k] = roundVal(sums[k] / counts[k], getFieldDecimals(k));
+  });
+
+  const customMetricsMap = {};
+  Object.values(customAcc).forEach((b) => {
+    if (b.sxCount === 0 && b.dxCount === 0) return;
+    if (!customMetricsMap[b.testType]) customMetricsMap[b.testType] = [];
+    const dec = String(b.unit || '').toLowerCase().includes('n·s') ? 1 : 0;
+    customMetricsMap[b.testType].push({
+      metric_name: b.metric_name,
+      unit: b.unit,
+      is_bilateral_lr: true,
+      metric_value_sx: b.sxCount > 0 ? roundVal(b.sxSum / b.sxCount, dec) : null,
+      metric_value_dx: b.dxCount > 0 ? roundVal(b.dxSum / b.dxCount, dec) : null
+    });
+  });
+
+  return { metrics, customMetricsMap };
+}
+
+function mergeCustomArrays(targetMap, incomingList = []) {
+  incomingList.forEach((cm) => {
+    if (!cm?.testType || !cm?.metric_name) return;
+    if (!targetMap[cm.testType]) targetMap[cm.testType] = [];
+    targetMap[cm.testType].push({
+      metric_name: cm.metric_name,
+      unit: cm.unit || '',
+      is_bilateral_lr: Boolean(cm.is_bilateral_lr),
+      metric_value_sx: cm.metric_value_sx ?? null,
+      metric_value_dx: cm.metric_value_dx ?? null
+    });
+  });
+}
+
+/**
+ * Calcola le metriche aggregate a partire dai trials della giornata secondo la modalità scelta:
+ * - 'best' (default): singolo miglior tentativo (tutte le metriche provengono da quel preciso trial)
+ * - 'top3_mean': media dei migliori 3 tentativi selezionati
+ * - 'manual': sui soli tentativi spuntati, applica manualStrategy ('best' | 'mean')
+ */
+export function computeAggregatedMetricsFromTrials(
+  category,
+  trials = [],
+  mode = 'best',
+  manualStrategy = 'best'
+) {
+  const safeTrials = Array.isArray(trials) ? trials : [];
+  const enabled = safeTrials.filter((t) => t && t.selected !== false);
+  if (enabled.length === 0) {
+    return {
+      metrics: {},
+      customMetricsMap: {},
+      bestTrialIds: [],
+      usedTrialIds: [],
+      countSelected: 0,
+      countTotal: safeTrials.length
+    };
+  }
+
+  const sortDesc = (list) =>
+    [...list].sort((a, b) => (Number(b.keyMetricValue) || -1) - (Number(a.keyMetricValue) || -1));
+
+  const isSplitCategory = ['SL_CMJ', 'SL_DJ', 'ISO_QUAD', 'ISO_CURL'].includes(category);
+  const effectiveBestMode = mode === 'best' || (mode === 'manual' && manualStrategy === 'best');
+  const effectiveTop3 = mode === 'top3_mean';
+
+  if (isSplitCategory) {
+    const sxList = sortDesc(enabled.filter((t) => t.trialLimb === 'SX'));
+    const dxList = sortDesc(enabled.filter((t) => t.trialLimb === 'DX'));
+    const trialBothList = sortDesc(enabled.filter((t) => t.trialLimb === 'TRIAL'));
+
+    const pickCount = effectiveBestMode ? 1 : effectiveTop3 ? 3 : enabled.length;
+    const chosenSX = sxList.slice(0, pickCount);
+    const chosenDX = dxList.slice(0, pickCount);
+    const chosenBoth = trialBothList.slice(0, pickCount);
+
+    const combinedMetrics = {};
+    const combinedCustom = {};
+
+    const applySide = (chosen) => {
+      if (chosen.length === 0) return;
+      if (chosen.length === 1) {
+        Object.assign(combinedMetrics, chosen[0].metrics || {});
+        mergeCustomArrays(combinedCustom, chosen[0].customMetricsList || []);
+      } else {
+        const avg = averageSelectedTrials(chosen);
+        Object.assign(combinedMetrics, avg.metrics);
+        Object.entries(avg.customMetricsMap).forEach(([k, arr]) => {
+          combinedCustom[k] = arr;
+        });
+      }
+    };
+
+    applySide(chosenBoth);
+    applySide(chosenSX);
+    applySide(chosenDX);
+
+    const bestIds = [
+      sxList[0]?.trialId,
+      dxList[0]?.trialId,
+      trialBothList[0]?.trialId
+    ].filter(Boolean);
+    const usedIds = [...chosenSX, ...chosenDX, ...chosenBoth].map((t) => t.trialId).filter(Boolean);
+
+    return {
+      metrics: combinedMetrics,
+      customMetricsMap: combinedCustom,
+      bestTrialIds: bestIds,
+      usedTrialIds: usedIds,
+      countSelected: enabled.length,
+      countTotal: safeTrials.length
+    };
+  }
+
+  // Categorie bilaterali (CMJ_BILATERALE, DJ_BILATERALE)
+  const ranked = sortDesc(enabled);
+  const bestTrialIds = ranked[0]?.trialId ? [ranked[0].trialId] : [];
+  const chosen = effectiveBestMode
+    ? ranked.slice(0, 1)
+    : effectiveTop3
+    ? ranked.slice(0, 3)
+    : ranked;
+
+  if (chosen.length === 1) {
+    const customMap = {};
+    mergeCustomArrays(customMap, chosen[0].customMetricsList || []);
+    return {
+      metrics: { ...(chosen[0].metrics || {}) },
+      customMetricsMap: customMap,
+      bestTrialIds,
+      usedTrialIds: [chosen[0].trialId],
+      countSelected: enabled.length,
+      countTotal: safeTrials.length
+    };
+  }
+
+  const avg = averageSelectedTrials(chosen);
+  return {
+    metrics: avg.metrics,
+    customMetricsMap: avg.customMetricsMap,
+    bestTrialIds,
+    usedTrialIds: chosen.map((t) => t.trialId),
+    countSelected: enabled.length,
+    countTotal: safeTrials.length
+  };
+}
+
+export function applyValdGroupToSession(sessionObj, groupObj, patientId, operatedLimb = 'DX') {
+  if (!sessionObj || !groupObj || !groupObj.category) return sessionObj;
+  const cat = groupObj.category;
+  const mode = groupObj.aggregationMode || 'best';
+  const manualStrategy = groupObj.manualStrategy || 'best';
+  const trials = Array.isArray(groupObj.trials) ? groupObj.trials : [];
+
+  const computed = computeAggregatedMetricsFromTrials(cat, trials, mode, manualStrategy);
+  const customKey = VALD_CATEGORY_META[cat]?.customKey;
+
+  const clearedRaw = { ...sessionObj };
+  // Azzera solo i campi di questa specifica categoria prima di riscrivere il risultato ricalcolato
+  (CATEGORY_RAW_FIELDS[cat] || []).forEach((fk) => {
+    clearedRaw[fk] = null;
+  });
+
+  // Aggiorna custom_metrics per questa categoria mantenendo eventuali metriche non-VALD create a mano
+  const nextCustomMap = { ...(sessionObj.custom_metrics || {}) };
+  if (customKey) {
+    const importedMetricNames = new Set();
+    trials.forEach((tr) =>
+      (tr.customMetricsList || []).forEach((cm) => {
+        if (cm?.metric_name) importedMetricNames.add(cm.metric_name.trim().toLowerCase());
+      })
+    );
+    const existingList = Array.isArray(nextCustomMap[customKey]) ? nextCustomMap[customKey] : [];
+    const manualOnly = existingList.filter(
+      (item) => !importedMetricNames.has(String(item?.metric_name || '').trim().toLowerCase())
+    );
+    const computedList = Array.isArray(computed.customMetricsMap[customKey])
+      ? computed.customMetricsMap[customKey]
+      : [];
+    nextCustomMap[customKey] = [...manualOnly, ...computedList];
+  }
+
+  const nextGroups = {
+    ...(sessionObj.vald_trial_groups || {}),
+    [cat]: {
+      category: cat,
+      aggregationMode: mode,
+      manualStrategy,
+      trials
+    }
+  };
+
+  const valdIds = Array.from(
+    new Set([
+      ...(Array.isArray(sessionObj.vald_test_ids) ? sessionObj.vald_test_ids : []),
+      ...trials.map((t) => t.valdTestId).filter(Boolean)
+    ])
+  );
+
+  return createTestObject(
+    {
+      ...clearedRaw,
+      ...computed.metrics,
+      ginocchio_operato: resolveOperatedLimb(sessionObj, operatedLimb),
+      custom_metrics: nextCustomMap,
+      vald_trial_groups: nextGroups,
+      vald_test_ids: valdIds,
+      vald_test_id: valdIds.join(',') || sessionObj.vald_test_id || null
+    },
+    patientId || sessionObj.patient_id,
+    sessionObj.num || 1
+  );
+}
+
+export function getSessionValdTrialsSummary(sessionObj) {
+  const groups =
+    sessionObj?.vald_trial_groups && typeof sessionObj.vald_trial_groups === 'object'
+      ? sessionObj.vald_trial_groups
+      : {};
+  const entries = Object.entries(groups)
+    .filter(([, g]) => Array.isArray(g?.trials) && g.trials.length > 0)
+    .map(([category, g]) => ({
+      category,
+      label: VALD_CATEGORY_META[category]?.label || category,
+      group: g,
+      totalCount: g.trials.length,
+      selectedCount: g.trials.filter((t) => t.selected !== false).length
+    }));
+  const totalTrials = entries.reduce((acc, item) => acc + item.totalCount, 0);
+  return { totalTrials, categories: entries, groupsMap: groups };
+}
+
+export async function persistSingleValdSession(patientId, session) {
+  if (!patientId || !session) return;
+  saveTestToSupabase(session).catch(() => {});
+  if (session.custom_metrics && typeof session.custom_metrics === 'object') {
+    for (const [ttKey, cmList] of Object.entries(session.custom_metrics)) {
+      if (Array.isArray(cmList) && cmList.length > 0) {
+        saveCustomMetricsToSupabase({
+          patientId,
+          evaluationId: session.id,
+          sessionKey: session.session_id || session.id,
+          testTypeInput: ttKey,
+          customMetricsList: cmList
+        }).catch(() => {});
+      }
+    }
+  }
+}
+
+export async function recalculateAllPatientValdSessions(patient, testsList, newMode) {
+  if (!patient?.id || !Array.isArray(testsList)) return testsList;
+  setDefaultValdCalcMode(newMode);
+  const opLimb = resolveOperatedLimb(patient, 'DX');
+  const touched = [];
+
+  const updated = testsList.map((sess) => {
+    const groups = sess?.vald_trial_groups;
+    if (!groups || typeof groups !== 'object' || Object.keys(groups).length === 0) {
+      return sess;
+    }
+    let nextSess = sess;
+    Object.values(groups).forEach((grp) => {
+      if (!grp?.category || !Array.isArray(grp.trials) || grp.trials.length === 0) return;
+      nextSess = applyValdGroupToSession(
+        nextSess,
+        { ...grp, aggregationMode: newMode },
+        patient.id,
+        opLimb
+      );
+    });
+    touched.push(nextSess);
+    return nextSess;
+  });
+
+  const sorted = sortTestsByDate(updated);
+  for (const s of touched) {
+    saveTestToSupabase(s).catch(() => {});
+    if (s.custom_metrics && typeof s.custom_metrics === 'object') {
+      for (const [ttKey, cmList] of Object.entries(s.custom_metrics)) {
+        if (Array.isArray(cmList) && cmList.length > 0) {
+          saveCustomMetricsToSupabase({
+            patientId: patient.id,
+            evaluationId: s.id,
+            sessionKey: s.session_id || s.id,
+            testTypeInput: ttKey,
+            customMetricsList: cmList
+          }).catch(() => {});
+        }
+      }
+    }
+  }
+  return sorted;
+}
+
+export async function syncValdTestsForPatient({ patient, valdProfileId, calcMode }) {
   const profileId = String(valdProfileId || resolvePatientValdProfileId(patient) || '').trim();
   if (!patient?.id || !profileId) {
     return { ok: false, importedCount: 0, error: 'Profilo VALD non abbinato per questo atleta.' };
   }
 
+  const activeCalcMode = calcMode || getDefaultValdCalcMode();
   const existingValdTestIds = collectExistingValdTestIds(patient);
   const bodyMass = Number(patient?.peso_kg ?? patient?.peso) || 75;
   const operatedLimb = resolveOperatedLimb(patient, 'DX');
@@ -177,6 +643,7 @@ export async function syncValdTestsForPatient({ patient, valdProfileId }) {
     return {
       ok: true,
       importedCount: 0,
+      importedTrialsCount: 0,
       updatedTests: null,
       warnings: data.warnings || []
     };
@@ -184,63 +651,112 @@ export async function syncValdTestsForPatient({ patient, valdProfileId }) {
 
   let workingTests = Array.isArray(patient.tests) ? [...patient.tests] : [];
   const newlyImportedIds = [];
-  const touchedSessions = [];
+  const touchedSessionsMap = new Map();
+  let importedTrialsTotal = 0;
 
   for (const rec of records) {
-    if (!rec?.vald_test_id) continue;
+    const incomingIds = Array.isArray(rec.vald_test_ids)
+      ? rec.vald_test_ids
+      : rec.vald_test_id
+      ? [rec.vald_test_id]
+      : [];
+    const incomingTrials = Array.isArray(rec.trials) ? rec.trials : [];
     const isoDate = rec.data_valutazione || new Date().toISOString().slice(0, 10);
+    const category = rec.category || 'CMJ_BILATERALE';
+
     const existingIdsCheck = new Set(
       workingTests.flatMap((t) => [
         ...(Array.isArray(t.vald_test_ids) ? t.vald_test_ids : []),
         ...(t.vald_test_id ? String(t.vald_test_id).split(',').map((s) => s.trim()) : [])
       ])
     );
-    if (existingIdsCheck.has(rec.vald_test_id)) continue;
 
-    newlyImportedIds.push(rec.vald_test_id);
+    const freshTrials = incomingTrials.filter(
+      (tr) => !existingIdsCheck.has(tr.valdTestId)
+    );
+    const freshValdIds = incomingIds.filter((id) => !existingIdsCheck.has(id));
+    if (freshTrials.length === 0 && freshValdIds.length === 0) continue;
+
+    newlyImportedIds.push(...freshValdIds);
+    importedTrialsTotal += freshTrials.length || 1;
+
     const sameDateIdx = workingTests.findIndex(
       (t) => String(t?.data_valutazione || '').slice(0, 10) === isoDate
     );
 
     if (sameDateIdx >= 0) {
-      const merged = mergeTestIntoSession(
-        workingTests[sameDateIdx],
-        {
-          ...rec,
-          ginocchio_operato: operatedLimb
-        },
-        patient.id
+      const targetSess = workingTests[sameDateIdx];
+      const existingGroup = targetSess.vald_trial_groups?.[category];
+      const mergedTrialsMap = new Map();
+      (existingGroup?.trials || []).forEach((tr) => mergedTrialsMap.set(tr.trialId, tr));
+      freshTrials.forEach((tr) => mergedTrialsMap.set(tr.trialId, tr));
+      const mergedTrials = Array.from(mergedTrialsMap.values()).map((tr, i) => ({
+        ...tr,
+        trialNumber: i + 1
+      }));
+
+      const nextGroup = {
+        category,
+        aggregationMode: existingGroup?.aggregationMode || activeCalcMode,
+        manualStrategy: existingGroup?.manualStrategy || 'best',
+        trials: mergedTrials
+      };
+
+      const updatedSess = applyValdGroupToSession(
+        targetSess,
+        nextGroup,
+        patient.id,
+        operatedLimb
       );
-      workingTests[sameDateIdx] = merged;
-      touchedSessions.push({ session: merged, customMetrics: rec.custom_metrics });
+      workingTests[sameDateIdx] = updatedSess;
+      touchedSessionsMap.set(String(updatedSess.id), updatedSess);
     } else {
-      const created = createTestObject(
+      const baseSess = createTestObject(
         {
-          ...rec,
           session_name: `VALD Sync (${isoDate.split('-').reverse().join('/')})`,
+          data_valutazione: isoDate,
+          test_module: rec.test_module || 'ALL',
           ginocchio_operato: operatedLimb,
-          vald_test_ids: [rec.vald_test_id]
+          vald_test_ids: freshValdIds,
+          vald_test_id: freshValdIds.join(',')
         },
         patient.id,
         workingTests.length + 1
       );
-      workingTests.push(created);
-      touchedSessions.push({ session: created, customMetrics: rec.custom_metrics });
+      const nextGroup = {
+        category,
+        aggregationMode: activeCalcMode,
+        manualStrategy: 'best',
+        trials: freshTrials.map((tr, i) => ({ ...tr, trialNumber: i + 1 }))
+      };
+      const updatedSess = applyValdGroupToSession(
+        baseSess,
+        nextGroup,
+        patient.id,
+        operatedLimb
+      );
+      workingTests.push(updatedSess);
+      touchedSessionsMap.set(String(updatedSess.id), updatedSess);
     }
   }
 
   if (newlyImportedIds.length === 0) {
-    return { ok: true, importedCount: 0, updatedTests: null, warnings: data.warnings || [] };
+    return {
+      ok: true,
+      importedCount: 0,
+      importedTrialsCount: 0,
+      updatedTests: null,
+      warnings: data.warnings || []
+    };
   }
 
   recordImportedValdTestIds(patient.id, newlyImportedIds);
   const sortedTests = sortTestsByDate(workingTests);
 
-  // Salvataggio non bloccante su Supabase `evaluations` e `patient_custom_metrics`
-  for (const { session, customMetrics } of touchedSessions) {
+  for (const session of touchedSessionsMap.values()) {
     saveTestToSupabase(session).catch(() => {});
-    if (customMetrics && typeof customMetrics === 'object') {
-      for (const [ttKey, cmList] of Object.entries(customMetrics)) {
+    if (session.custom_metrics && typeof session.custom_metrics === 'object') {
+      for (const [ttKey, cmList] of Object.entries(session.custom_metrics)) {
         if (Array.isArray(cmList) && cmList.length > 0) {
           saveCustomMetricsToSupabase({
             patientId: patient.id,
@@ -256,7 +772,8 @@ export async function syncValdTestsForPatient({ patient, valdProfileId }) {
 
   return {
     ok: true,
-    importedCount: newlyImportedIds.length,
+    importedCount: touchedSessionsMap.size,
+    importedTrialsCount: importedTrialsTotal,
     updatedTests: sortedTests,
     warnings: data.warnings || []
   };

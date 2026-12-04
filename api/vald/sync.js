@@ -36,12 +36,21 @@ function normalizeUnitValue(val, defObj, targetUnit) {
   let v = Number.isFinite(scale) && scale > 0 && scale !== 1 ? val * scale : val;
 
   if (targetUnit === 'cm') {
-    // Se ForceDecks restituisce metri (< 2.5 con unità m), converti in cm
-    if (unitName === 'm' || unitName === 'meter' || unitName === 'meters' || (v > 0 && v < 2.5 && !unitName.includes('cm'))) {
+    if (
+      unitName === 'm' ||
+      unitName === 'meter' ||
+      unitName === 'meters' ||
+      (v > 0 && v < 2.5 && !unitName.includes('cm'))
+    ) {
       v = v * 100;
     }
   } else if (targetUnit === 'ms') {
-    if (unitName === 's' || unitName === 'sec' || unitName === 'seconds' || (v > 0 && v < 10 && !unitName.includes('ms'))) {
+    if (
+      unitName === 's' ||
+      unitName === 'sec' ||
+      unitName === 'seconds' ||
+      (v > 0 && v < 10 && !unitName.includes('ms'))
+    ) {
       v = v * 1000;
     }
   }
@@ -54,99 +63,6 @@ function normalizeLimbName(rawLimb) {
   if (s.startsWith('r') || s === 'dx' || s.includes('right')) return 'DX';
   if (s.includes('asym')) return 'ASYM';
   return 'TRIAL';
-}
-
-function parseTrialMetrics(trials, resultDefsMap, bodyMassKg = 75) {
-  // Mappa metricCode -> { TRIAL: val, SX: val, DX: val } scegliendo il miglior trial (Jump Height / Peak Force / RSI più alto)
-  const trialParsedList = (trials || []).map((trial) => {
-    const trialLimb = normalizeLimbName(trial.limb || trial.laterality);
-    const results = Array.isArray(trial.results) ? trial.results : [];
-    const metricsByCode = {};
-    let score = 0;
-
-    results.forEach((r) => {
-      const def =
-        resultDefsMap.get(String(r.resultId ?? '')) ||
-        resultDefsMap.get(String(r.resultIdString || '').toUpperCase()) ||
-        r.definition ||
-        {};
-      const code = String(
-        def.resultIdString || r.resultIdString || def.resultName || r.resultName || r.resultId || ''
-      )
-        .toUpperCase()
-        .trim();
-      const name = String(def.resultName || r.resultName || code).toLowerCase();
-      const rawVal = numOrNull(r.value);
-      if (rawVal === null) return;
-
-      const limb = normalizeLimbName(r.limb || (trialLimb !== 'TRIAL' ? trialLimb : 'Trial'));
-      const key = `${code}::${name}`;
-      if (!metricsByCode[key]) {
-        metricsByCode[key] = { code, name, def, values: {} };
-      }
-      metricsByCode[key].values[limb] = rawVal;
-
-      if (name.includes('jump height') && limb !== 'ASYM') {
-        score = Math.max(score, normalizeUnitValue(rawVal, def, 'cm') || 0);
-      } else if (name.includes('peak force') && limb !== 'ASYM') {
-        score = Math.max(score, rawVal / 100);
-      } else if ((name.includes('rsi') || code.includes('RSI')) && limb !== 'ASYM') {
-        score = Math.max(score, rawVal * 20);
-      }
-    });
-
-    return { trialLimb, metricsByCode, score };
-  });
-
-  // Se test monopodalico (trials separati Left e Right), combina miglior trial SX e miglior trial DX
-  const bestSX = trialParsedList
-    .filter((t) => t.trialLimb === 'SX')
-    .sort((a, b) => b.score - a.score)[0];
-  const bestDX = trialParsedList
-    .filter((t) => t.trialLimb === 'DX')
-    .sort((a, b) => b.score - a.score)[0];
-  const bestOverall = [...trialParsedList].sort((a, b) => b.score - a.score)[0];
-
-  const merged = {};
-  const ingestParsed = (parsed, forcedSide = null) => {
-    if (!parsed) return;
-    Object.values(parsed.metricsByCode).forEach((entry) => {
-      const targetKey = entry.code || entry.name;
-      if (!merged[targetKey]) {
-        merged[targetKey] = { code: entry.code, name: entry.name, def: entry.def, values: {} };
-      }
-      Object.entries(entry.values).forEach(([limb, val]) => {
-        if (forcedSide && (limb === 'TRIAL' || limb === forcedSide)) {
-          merged[targetKey].values[forcedSide] = val;
-        } else {
-          merged[targetKey].values[limb] = val;
-        }
-      });
-    });
-  };
-
-  if (bestSX || bestDX) {
-    if (bestSX) ingestParsed(bestSX, 'SX');
-    if (bestDX) ingestParsed(bestDX, 'DX');
-  }
-  if (bestOverall && (!bestSX && !bestDX)) {
-    ingestParsed(bestOverall, null);
-  }
-
-  const entries = Object.values(merged);
-  const findMetric = (predicates, excludePredicates = []) => {
-    for (const p of predicates) {
-      const found = entries.find((e) => {
-        const hay = `${e.code} ${e.name}`.toLowerCase();
-        const excluded = excludePredicates.some((ex) => hay.includes(ex));
-        return !excluded && p(hay);
-      });
-      if (found) return found;
-    }
-    return null;
-  };
-
-  return { entries, findMetric, bodyMassKg };
 }
 
 function classifyForceDecksTest(testObj) {
@@ -174,7 +90,13 @@ function classifyForceDecksTest(testObj) {
     rawType.includes('90:20') ||
     rawType.includes('adduct')
   ) {
-    if (rawType.includes('ham') || rawType.includes('curl') || rawType.includes('flex') || rawType.includes('nord') || rawType.includes('prone')) {
+    if (
+      rawType.includes('ham') ||
+      rawType.includes('curl') ||
+      rawType.includes('flex') ||
+      rawType.includes('nord') ||
+      rawType.includes('prone')
+    ) {
       return 'ISO_CURL';
     }
     return 'ISO_QUAD';
@@ -185,20 +107,70 @@ function classifyForceDecksTest(testObj) {
   return 'CMJ_BILATERALE';
 }
 
-function mapForceDecksToRecord(testObj, trials, resultDefsMap, bodyMassKg = 75) {
+function extractSingleForceDecksTrial(trial, idx, testObj, resultDefsMap, bodyMassKg = 75) {
   const testId = String(testObj.testId || testObj.id || '').trim();
-  if (!testId) return null;
-  const recordedRaw =
-    testObj.recordedDateUtc || testObj.modifiedDateUtc || testObj.recordedUTC || testObj.date || '';
-  const isoDate = recordedRaw ? String(recordedRaw).slice(0, 10) : new Date().toISOString().slice(0, 10);
-  const weight = numOrNull(testObj.weight) || bodyMassKg || 75;
   const category = classifyForceDecksTest(testObj);
-  const { findMetric } = parseTrialMetrics(trials, resultDefsMap, weight);
+  const weight = numOrNull(testObj.weight) || bodyMassKg || 75;
+  const recordedRaw =
+    trial.recordedUTC ||
+    trial.recordedDateUtc ||
+    testObj.recordedDateUtc ||
+    testObj.recordedUTC ||
+    testObj.modifiedDateUtc ||
+    '';
+  const isoDate = recordedRaw
+    ? String(recordedRaw).slice(0, 10)
+    : new Date().toISOString().slice(0, 10);
+
+  const trialLimb = normalizeLimbName(trial.limb || trial.laterality);
+  const results = Array.isArray(trial.results) ? trial.results : [];
+  const entriesMap = {};
+
+  results.forEach((r) => {
+    const def =
+      resultDefsMap.get(String(r.resultId ?? '')) ||
+      resultDefsMap.get(String(r.resultIdString || '').toUpperCase()) ||
+      r.definition ||
+      {};
+    const code = String(
+      def.resultIdString || r.resultIdString || def.resultName || r.resultName || r.resultId || ''
+    )
+      .toUpperCase()
+      .trim();
+    const name = String(def.resultName || r.resultName || code).toLowerCase();
+    const rawVal = numOrNull(r.value);
+    if (rawVal === null) return;
+
+    const limb = normalizeLimbName(r.limb || (trialLimb !== 'TRIAL' ? trialLimb : 'Trial'));
+    const key = `${code}::${name}`;
+    if (!entriesMap[key]) {
+      entriesMap[key] = { code, name, def, values: {} };
+    }
+    if (trialLimb !== 'TRIAL' && limb === 'TRIAL') {
+      entriesMap[key].values[trialLimb] = rawVal;
+    } else {
+      entriesMap[key].values[limb] = rawVal;
+    }
+  });
+
+  const entries = Object.values(entriesMap);
+  const findMetric = (predicates, excludePredicates = []) => {
+    for (const p of predicates) {
+      const found = entries.find((e) => {
+        const hay = `${e.code} ${e.name}`.toLowerCase();
+        const excluded = excludePredicates.some((ex) => hay.includes(ex));
+        return !excluded && p(hay);
+      });
+      if (found) return found;
+    }
+    return null;
+  };
 
   const pickScalar = (entry, targetUnit = null) => {
     if (!entry) return null;
     const raw =
       entry.values.TRIAL ??
+      (trialLimb !== 'TRIAL' ? entry.values[trialLimb] : undefined) ??
       (entry.values.SX !== undefined && entry.values.DX !== undefined
         ? (entry.values.SX + entry.values.DX) / 2
         : entry.values.SX ?? entry.values.DX ?? null);
@@ -207,21 +179,22 @@ function mapForceDecksToRecord(testObj, trials, resultDefsMap, bodyMassKg = 75) 
 
   const pickPair = (entry, targetUnit = null) => {
     if (!entry) return { sx: null, dx: null };
-    const sxRaw = entry.values.SX ?? null;
-    const dxRaw = entry.values.DX ?? null;
+    let sxRaw = entry.values.SX ?? null;
+    let dxRaw = entry.values.DX ?? null;
+    if (sxRaw === null && trialLimb === 'SX') sxRaw = entry.values.TRIAL ?? null;
+    if (dxRaw === null && trialLimb === 'DX') dxRaw = entry.values.TRIAL ?? null;
     return {
       sx: targetUnit ? normalizeUnitValue(sxRaw, entry.def, targetUnit) : sxRaw,
       dx: targetUnit ? normalizeUnitValue(dxRaw, entry.def, targetUnit) : dxRaw
     };
   };
 
-  const payload = {
-    vald_test_id: `forcedecks:${testId}`,
-    source: 'forcedecks',
-    data_valutazione: isoDate,
-    category,
-    custom_metrics: {}
-  };
+  const metrics = {};
+  const customMetricsList = [];
+  let testModule = 'CMJ_BILATERAL';
+  let keyMetricName = 'Jump Height';
+  let keyMetricUnit = 'cm';
+  let keyMetricValue = null;
 
   if (category === 'CMJ_BILATERALE') {
     const jhEntry = findMetric([
@@ -234,39 +207,31 @@ function mapForceDecksToRecord(testObj, trials, resultDefsMap, bodyMassKg = 75) 
     const ppBmEntry = findMetric([
       (h) => h.includes('peak power') && (h.includes('/ bm') || h.includes('bm') || h.includes('relative'))
     ]);
-    const ppAbsEntry = findMetric(
-      [(h) => h.includes('peak power')],
-      ['bm', 'relative']
-    );
-    const ctEntry = findMetric([
-      (h) => h.includes('contraction time')
-    ]);
-    const concImpEntry = findMetric([
-      (h) => h.includes('concentric impulse')
-    ]);
+    const ppAbsEntry = findMetric([(h) => h.includes('peak power')], ['bm', 'relative']);
+    const ctEntry = findMetric([(h) => h.includes('contraction time')]);
+    const concImpEntry = findMetric([(h) => h.includes('concentric impulse')]);
     const eccRfdEntry = findMetric([
       (h) => h.includes('eccentric braking rfd') || (h.includes('braking rfd') && !h.includes('landing'))
     ]);
-    const forceZeroVelEntry = findMetric([
-      (h) => h.includes('force at zero velocity')
-    ]);
+    const forceZeroVelEntry = findMetric([(h) => h.includes('force at zero velocity')]);
     const eccImpEntry = findMetric([
-      (h) => h.includes('eccentric deceleration impulse') || h.includes('eccentric braking impulse') || h.includes('eccentric impulse')
+      (h) =>
+        h.includes('eccentric deceleration impulse') ||
+        h.includes('eccentric braking impulse') ||
+        h.includes('eccentric impulse')
     ]);
 
     const jh = round(pickScalar(jhEntry, 'cm'), 1);
     const ct = round(pickScalar(ctEntry, 'ms'), 0);
     let rsiMod = round(pickScalar(rsiModEntry), 2);
     if (rsiMod === null && jh !== null && ct > 0) {
-      rsiMod = round((jh / 100) / (ct / 1000), 2);
+      rsiMod = round(jh / 100 / (ct / 1000), 2);
     }
 
     let ppBm = round(pickScalar(ppBmEntry), 1);
     if (ppBm === null) {
       const ppAbs = pickScalar(ppAbsEntry);
-      if (ppAbs !== null && weight > 0) {
-        ppBm = round(ppAbs / weight, 1);
-      }
+      if (ppAbs !== null && weight > 0) ppBm = round(ppAbs / weight, 1);
     }
 
     const concPair = pickPair(concImpEntry);
@@ -275,20 +240,20 @@ function mapForceDecksToRecord(testObj, trials, resultDefsMap, bodyMassKg = 75) 
     const fzvPair = pickPair(forceZeroVelEntry);
     const eccImpPair = pickPair(eccImpEntry);
 
-    payload.test_module = 'CMJ_BILATERAL';
-    if (jh !== null) payload.jump_height_cm = jh;
-    if (rsiMod !== null) payload.rsi_cmj = rsiMod;
-    if (ppBm !== null) payload.peak_power_w = ppBm;
-    if (ct !== null) payload.contraction_time_ms = ct;
-    if (concPair.sx !== null) payload.conc_impulse_sx = round(concPair.sx, 1);
-    if (concPair.dx !== null) payload.conc_impulse_dx = round(concPair.dx, 1);
-    if (eccRfdScalar !== null) payload.ecc_braking_rfd = eccRfdScalar;
-    if (eccImpPair.sx !== null) payload.ecc_braking_sx = round(eccImpPair.sx, 1);
-    if (eccImpPair.dx !== null) payload.ecc_braking_dx = round(eccImpPair.dx, 1);
+    testModule = 'CMJ_BILATERAL';
+    if (jh !== null) metrics.jump_height_cm = jh;
+    if (rsiMod !== null) metrics.rsi_cmj = rsiMod;
+    if (ppBm !== null) metrics.peak_power_w = ppBm;
+    if (ct !== null) metrics.contraction_time_ms = ct;
+    if (concPair.sx !== null) metrics.conc_impulse_sx = round(concPair.sx, 1);
+    if (concPair.dx !== null) metrics.conc_impulse_dx = round(concPair.dx, 1);
+    if (eccRfdScalar !== null) metrics.ecc_braking_rfd = eccRfdScalar;
+    if (eccImpPair.sx !== null) metrics.ecc_braking_sx = round(eccImpPair.sx, 1);
+    if (eccImpPair.dx !== null) metrics.ecc_braking_dx = round(eccImpPair.dx, 1);
 
-    const cmjCustom = [];
     if (eccRfdPair.sx !== null || eccRfdPair.dx !== null) {
-      cmjCustom.push({
+      customMetricsList.push({
+        testType: 'CMJ_BILATERALE',
         metric_name: 'Eccentric Braking RFD',
         unit: 'N/s',
         is_bilateral_lr: true,
@@ -297,7 +262,8 @@ function mapForceDecksToRecord(testObj, trials, resultDefsMap, bodyMassKg = 75) 
       });
     }
     if (fzvPair.sx !== null || fzvPair.dx !== null) {
-      cmjCustom.push({
+      customMetricsList.push({
+        testType: 'CMJ_BILATERALE',
         metric_name: 'Force at Zero Velocity',
         unit: 'N',
         is_bilateral_lr: true,
@@ -306,7 +272,8 @@ function mapForceDecksToRecord(testObj, trials, resultDefsMap, bodyMassKg = 75) 
       });
     }
     if (eccImpPair.sx !== null || eccImpPair.dx !== null) {
-      cmjCustom.push({
+      customMetricsList.push({
+        testType: 'CMJ_BILATERALE',
         metric_name: 'Eccentric Impulse',
         unit: 'N·s',
         is_bilateral_lr: true,
@@ -314,13 +281,11 @@ function mapForceDecksToRecord(testObj, trials, resultDefsMap, bodyMassKg = 75) 
         metric_value_dx: round(eccImpPair.dx, 1)
       });
     }
-    if (cmjCustom.length > 0) {
-      payload.custom_metrics.CMJ_BILATERALE = cmjCustom;
-    }
-    return payload;
-  }
 
-  if (category === 'SL_CMJ') {
+    keyMetricName = 'Jump Height';
+    keyMetricUnit = 'cm';
+    keyMetricValue = jh ?? ppBm ?? rsiMod;
+  } else if (category === 'SL_CMJ') {
     const jhEntry = findMetric([
       (h) => h.includes('jump height') && h.includes('imp-mom'),
       (h) => h.includes('jump height')
@@ -330,7 +295,10 @@ function mapForceDecksToRecord(testObj, trials, resultDefsMap, bodyMassKg = 75) 
     ]);
     const ppAbsEntry = findMetric([(h) => h.includes('peak power')], ['bm', 'relative']);
     const eccImpEntry = findMetric([
-      (h) => h.includes('eccentric deceleration impulse') || h.includes('eccentric braking impulse') || h.includes('eccentric impulse')
+      (h) =>
+        h.includes('eccentric deceleration impulse') ||
+        h.includes('eccentric braking impulse') ||
+        h.includes('eccentric impulse')
     ]);
     const ctEntry = findMetric([(h) => h.includes('contraction time')]);
 
@@ -348,19 +316,25 @@ function mapForceDecksToRecord(testObj, trials, resultDefsMap, bodyMassKg = 75) 
     const eccPair = pickPair(eccImpEntry);
     const ctPair = pickPair(ctEntry, 'ms');
 
-    payload.test_module = 'CMJ_SL';
-    if (jhPair.sx !== null) payload.sl_cmj_height_sx = round(jhPair.sx, 1);
-    if (jhPair.dx !== null) payload.sl_cmj_height_dx = round(jhPair.dx, 1);
-    if (ppPair.sx !== null) payload.sl_cmj_peak_power_sx = round(ppPair.sx, 1);
-    if (ppPair.dx !== null) payload.sl_cmj_peak_power_dx = round(ppPair.dx, 1);
-    if (eccPair.sx !== null) payload.sl_cmj_ecc_impulse_sx = round(eccPair.sx, 1);
-    if (eccPair.dx !== null) payload.sl_cmj_ecc_impulse_dx = round(eccPair.dx, 1);
-    if (ctPair.sx !== null) payload.sl_cmj_ct_sx = round(ctPair.sx, 0);
-    if (ctPair.dx !== null) payload.sl_cmj_ct_dx = round(ctPair.dx, 0);
-    return payload;
-  }
+    testModule = 'CMJ_SL';
+    if (jhPair.sx !== null) metrics.sl_cmj_height_sx = round(jhPair.sx, 1);
+    if (jhPair.dx !== null) metrics.sl_cmj_height_dx = round(jhPair.dx, 1);
+    if (ppPair.sx !== null) metrics.sl_cmj_peak_power_sx = round(ppPair.sx, 1);
+    if (ppPair.dx !== null) metrics.sl_cmj_peak_power_dx = round(ppPair.dx, 1);
+    if (eccPair.sx !== null) metrics.sl_cmj_ecc_impulse_sx = round(eccPair.sx, 1);
+    if (eccPair.dx !== null) metrics.sl_cmj_ecc_impulse_dx = round(eccPair.dx, 1);
+    if (ctPair.sx !== null) metrics.sl_cmj_ct_sx = round(ctPair.sx, 0);
+    if (ctPair.dx !== null) metrics.sl_cmj_ct_dx = round(ctPair.dx, 0);
 
-  if (category === 'DJ_BILATERALE') {
+    keyMetricName = 'Jump Height';
+    keyMetricUnit = 'cm';
+    keyMetricValue =
+      trialLimb === 'SX'
+        ? round(jhPair.sx, 1)
+        : trialLimb === 'DX'
+        ? round(jhPair.dx, 1)
+        : round(Math.max(jhPair.sx || 0, jhPair.dx || 0) || null, 1);
+  } else if (category === 'DJ_BILATERALE') {
     const rsiEntry = findMetric([
       (h) => h.includes('rsi') && !h.includes('rsimod') && !h.includes('modified'),
       (h) => h.includes('reactive strength index')
@@ -370,7 +344,10 @@ function mapForceDecksToRecord(testObj, trials, resultDefsMap, bodyMassKg = 75) 
     ]);
     const jhEntry = findMetric([(h) => h.includes('jump height')]);
     const eccImpEntry = findMetric([
-      (h) => h.includes('eccentric deceleration impulse') || h.includes('eccentric braking impulse') || h.includes('eccentric impulse')
+      (h) =>
+        h.includes('eccentric deceleration impulse') ||
+        h.includes('eccentric braking impulse') ||
+        h.includes('eccentric impulse')
     ]);
 
     const rsi = round(pickScalar(rsiEntry), 2);
@@ -378,127 +355,232 @@ function mapForceDecksToRecord(testObj, trials, resultDefsMap, bodyMassKg = 75) 
     const jh = round(pickScalar(jhEntry, 'cm'), 1);
     const eccPair = pickPair(eccImpEntry);
 
-    payload.test_module = 'DJ_BILATERAL';
-    if (rsi !== null) payload.dj_rsi = rsi;
-    if (ct !== null) payload.dj_contact_time = ct;
-    if (jh !== null) payload.dj_jump_height = jh;
+    testModule = 'DJ_BILATERAL';
+    if (rsi !== null) metrics.dj_rsi = rsi;
+    if (ct !== null) metrics.dj_contact_time = ct;
+    if (jh !== null) metrics.dj_jump_height = jh;
     if (eccPair.sx !== null || eccPair.dx !== null) {
-      payload.custom_metrics.RSI_DROP_JUMP = [
-        {
-          metric_name: 'Eccentric Impulse',
-          unit: 'N·s',
-          is_bilateral_lr: true,
-          metric_value_sx: round(eccPair.sx, 1),
-          metric_value_dx: round(eccPair.dx, 1)
-        }
-      ];
+      customMetricsList.push({
+        testType: 'RSI_DROP_JUMP',
+        metric_name: 'Eccentric Impulse',
+        unit: 'N·s',
+        is_bilateral_lr: true,
+        metric_value_sx: round(eccPair.sx, 1),
+        metric_value_dx: round(eccPair.dx, 1)
+      });
     }
-    return payload;
-  }
 
-  if (category === 'SL_DJ') {
+    keyMetricName = 'RSI';
+    keyMetricUnit = 'm/s';
+    keyMetricValue = rsi ?? (jh && ct > 0 ? round(jh / 100 / (ct / 1000), 2) : null);
+  } else if (category === 'SL_DJ') {
     const rsiPair = pickPair(findMetric([(h) => h.includes('rsi')]));
     const ctPair = pickPair(findMetric([(h) => h.includes('contact time') || h.includes('gct')]), 'ms');
     const jhPair = pickPair(findMetric([(h) => h.includes('jump height')]), 'cm');
-    payload.test_module = 'DJ_SL';
-    if (rsiPair.sx !== null) payload.sl_dj_rsi_sx = round(rsiPair.sx, 2);
-    if (rsiPair.dx !== null) payload.sl_dj_rsi_dx = round(rsiPair.dx, 2);
-    if (ctPair.sx !== null) payload.sl_dj_ct_sx = round(ctPair.sx, 0);
-    if (ctPair.dx !== null) payload.sl_dj_ct_dx = round(ctPair.dx, 0);
-    if (jhPair.sx !== null) payload.sl_dj_height_sx = round(jhPair.sx, 1);
-    if (jhPair.dx !== null) payload.sl_dj_height_dx = round(jhPair.dx, 1);
-    return payload;
+
+    testModule = 'DJ_SL';
+    if (rsiPair.sx !== null) metrics.sl_dj_rsi_sx = round(rsiPair.sx, 2);
+    if (rsiPair.dx !== null) metrics.sl_dj_rsi_dx = round(rsiPair.dx, 2);
+    if (ctPair.sx !== null) metrics.sl_dj_ct_sx = round(ctPair.sx, 0);
+    if (ctPair.dx !== null) metrics.sl_dj_ct_dx = round(ctPair.dx, 0);
+    if (jhPair.sx !== null) metrics.sl_dj_height_sx = round(jhPair.sx, 1);
+    if (jhPair.dx !== null) metrics.sl_dj_height_dx = round(jhPair.dx, 1);
+
+    keyMetricName = 'RSI';
+    keyMetricUnit = 'm/s';
+    keyMetricValue =
+      trialLimb === 'SX'
+        ? round(rsiPair.sx, 2)
+        : trialLimb === 'DX'
+        ? round(rsiPair.dx, 2)
+        : round(Math.max(rsiPair.sx || 0, rsiPair.dx || 0) || null, 2);
+  } else {
+    const peakForcePair = pickPair(
+      findMetric([(h) => h.includes('peak force') || h.includes('max force') || h.includes('peak vertical force')])
+    );
+    if (category === 'ISO_CURL') {
+      testModule = 'ISO_CURL';
+      if (peakForcePair.sx !== null) metrics.iso_leg_curl_sx = round(peakForcePair.sx, 1);
+      if (peakForcePair.dx !== null) metrics.iso_leg_curl_dx = round(peakForcePair.dx, 1);
+    } else {
+      testModule = 'ISO_EXT';
+      if (peakForcePair.sx !== null) metrics.iso_leg_ext_sx = round(peakForcePair.sx, 1);
+      if (peakForcePair.dx !== null) metrics.iso_leg_ext_dx = round(peakForcePair.dx, 1);
+    }
+    keyMetricName = 'Peak Force';
+    keyMetricUnit = 'N';
+    keyMetricValue =
+      trialLimb === 'SX'
+        ? round(peakForcePair.sx, 1)
+        : trialLimb === 'DX'
+        ? round(peakForcePair.dx, 1)
+        : round(Math.max(peakForcePair.sx || 0, peakForcePair.dx || 0) || null, 1);
   }
 
-  // Test Isometrici ForceDecks (Iso Quad Strength Test 60° / Hamstring Prone 90°)
-  const peakForcePair = pickPair(
-    findMetric([(h) => h.includes('peak force') || h.includes('max force') || h.includes('peak vertical force')])
-  );
-  if (category === 'ISO_CURL') {
-    payload.test_module = 'ISO_CURL';
-    if (peakForcePair.sx !== null) payload.iso_leg_curl_sx = round(peakForcePair.sx, 1);
-    if (peakForcePair.dx !== null) payload.iso_leg_curl_dx = round(peakForcePair.dx, 1);
-  } else {
-    payload.test_module = 'ISO_EXT';
-    if (peakForcePair.sx !== null) payload.iso_leg_ext_sx = round(peakForcePair.sx, 1);
-    if (peakForcePair.dx !== null) payload.iso_leg_ext_dx = round(peakForcePair.dx, 1);
-  }
-  return payload;
+  if (Object.keys(metrics).length === 0 && customMetricsList.length === 0) return null;
+
+  return {
+    trialId: String(trial.id || trial.trialId || `${testId}:rep-${idx + 1}`),
+    valdTestId: `forcedecks:${testId}`,
+    source: 'forcedecks',
+    category,
+    testModule,
+    data_valutazione: isoDate,
+    recordedAt: recordedRaw || null,
+    trialLimb,
+    selected: true,
+    keyMetricName,
+    keyMetricUnit,
+    keyMetricValue,
+    metrics,
+    customMetricsList
+  };
 }
 
-function mapDynamoTestToRecord(testObj) {
+function extractDynamoTrials(testObj) {
   const testId = String(testObj.testId || testObj.id || '').trim();
-  if (!testId) return null;
+  if (!testId) return [];
 
   const region = String(testObj.bodyRegion || '').toLowerCase();
   const movement = String(testObj.movement || '').toLowerCase();
   const position = String(testObj.position || '').toLowerCase();
   const fullDesc = `${region} ${movement} ${position}`.trim();
 
-  // Mappa Knee Extension -> Iso Quad Strength Test 60°; Knee Flexion / Hamstring -> Hamstring Prone 90°
   const isHamstring =
     fullDesc.includes('flexion') ||
     fullDesc.includes('hamstring') ||
     fullDesc.includes('curl') ||
     fullDesc.includes('prone');
   const isQuad =
-    fullDesc.includes('extension') ||
-    fullDesc.includes('quad') ||
-    fullDesc.includes('knee');
+    fullDesc.includes('extension') || fullDesc.includes('quad') || fullDesc.includes('knee');
 
-  if (!isHamstring && !isQuad) return null;
+  if (!isHamstring && !isQuad) return [];
 
-  let sxMax = null;
-  let dxMax = null;
+  const category = isHamstring ? 'ISO_CURL' : 'ISO_QUAD';
+  const testModule = isHamstring ? 'ISO_CURL' : 'ISO_EXT';
+  const rawBaseDate =
+    testObj.startTimeUTC || testObj.recordedDateUtc || testObj.testDate || testObj.createdAt || '';
+  const isoDate = rawBaseDate
+    ? String(rawBaseDate).slice(0, 10)
+    : new Date().toISOString().slice(0, 10);
+
+  const out = [];
+  const reps = Array.isArray(testObj.repetitions) ? testObj.repetitions : [];
+
+  if (reps.length > 0) {
+    reps.forEach((rep, idx) => {
+      const side = normalizeLimbName(rep.laterality || rep.limb || rep.side);
+      const val = numOrNull(rep.maxForce ?? rep.peakForce ?? rep.maxForceNewtons);
+      if (val === null || (side !== 'SX' && side !== 'DX')) return;
+      const metrics = {};
+      if (isHamstring) {
+        if (side === 'SX') metrics.iso_leg_curl_sx = round(val, 1);
+        else metrics.iso_leg_curl_dx = round(val, 1);
+      } else {
+        if (side === 'SX') metrics.iso_leg_ext_sx = round(val, 1);
+        else metrics.iso_leg_ext_dx = round(val, 1);
+      }
+      out.push({
+        trialId: String(rep.id || rep.repetitionId || `${testId}:rep-${idx + 1}`),
+        valdTestId: `dynamo:${testId}`,
+        source: 'dynamo',
+        category,
+        testModule,
+        data_valutazione: isoDate,
+        recordedAt: rep.startTimeUTC || rep.recordedUTC || rawBaseDate || null,
+        trialLimb: side,
+        selected: true,
+        keyMetricName: 'Peak Force',
+        keyMetricUnit: 'N',
+        keyMetricValue: round(val, 1),
+        metrics,
+        customMetricsList: []
+      });
+    });
+    return out;
+  }
 
   const summaries = Array.isArray(testObj.repetitionTypeSummaries)
     ? testObj.repetitionTypeSummaries
     : [];
-  summaries.forEach((s) => {
+  summaries.forEach((s, idx) => {
     const side = normalizeLimbName(s.laterality || s.limb || s.side);
     const val = numOrNull(s.maxForce ?? s.peakForce ?? s.maxForceNewtons);
-    if (val === null) return;
-    if (side === 'SX') sxMax = sxMax === null ? val : Math.max(sxMax, val);
-    if (side === 'DX') dxMax = dxMax === null ? val : Math.max(dxMax, val);
-  });
-
-  if (sxMax === null && dxMax === null && Array.isArray(testObj.repetitions)) {
-    testObj.repetitions.forEach((rep) => {
-      const side = normalizeLimbName(rep.laterality || rep.limb || rep.side);
-      const val = numOrNull(rep.maxForce ?? rep.peakForce ?? rep.maxForceNewtons);
-      if (val === null) return;
-      if (side === 'SX') sxMax = sxMax === null ? val : Math.max(sxMax, val);
-      if (side === 'DX') dxMax = dxMax === null ? val : Math.max(dxMax, val);
-    });
-  }
-
-  if (sxMax === null && dxMax === null) return null;
-
-  const rawDate = testObj.startTimeUTC || testObj.recordedDateUtc || testObj.testDate || testObj.createdAt || '';
-  const isoDate = rawDate ? String(rawDate).slice(0, 10) : new Date().toISOString().slice(0, 10);
-
-  if (isHamstring) {
-    return {
-      vald_test_id: `dynamo:${testId}`,
+    if (val === null || (side !== 'SX' && side !== 'DX')) return;
+    const metrics = {};
+    if (isHamstring) {
+      if (side === 'SX') metrics.iso_leg_curl_sx = round(val, 1);
+      else metrics.iso_leg_curl_dx = round(val, 1);
+    } else {
+      if (side === 'SX') metrics.iso_leg_ext_sx = round(val, 1);
+      else metrics.iso_leg_ext_dx = round(val, 1);
+    }
+    out.push({
+      trialId: String(s.id || `${testId}:sum-${idx + 1}`),
+      valdTestId: `dynamo:${testId}`,
       source: 'dynamo',
+      category,
+      testModule,
       data_valutazione: isoDate,
-      category: 'ISO_CURL',
-      test_module: 'ISO_CURL',
-      iso_leg_curl_sx: sxMax !== null ? round(sxMax, 1) : null,
-      iso_leg_curl_dx: dxMax !== null ? round(dxMax, 1) : null,
-      custom_metrics: {}
-    };
+      recordedAt: rawBaseDate || null,
+      trialLimb: side,
+      selected: true,
+      keyMetricName: 'Peak Force',
+      keyMetricUnit: 'N',
+      keyMetricValue: round(val, 1),
+      metrics,
+      customMetricsList: []
+    });
+  });
+  return out;
+}
+
+function buildBestFallbackRecordFromTrials(groupTrials) {
+  const first = groupTrials[0];
+  const category = first.category;
+  const isoDate = first.data_valutazione;
+  const valdIds = Array.from(new Set(groupTrials.map((t) => t.valdTestId).filter(Boolean)));
+  const metrics = {};
+  const customMap = {};
+
+  const pickBestTrial = (list) =>
+    [...list].sort((a, b) => (Number(b.keyMetricValue) || -1) - (Number(a.keyMetricValue) || -1))[0];
+
+  const isSplitCategory = ['SL_CMJ', 'SL_DJ', 'ISO_QUAD', 'ISO_CURL'].includes(category);
+  if (isSplitCategory) {
+    const sxBest = pickBestTrial(groupTrials.filter((t) => t.trialLimb === 'SX'));
+    const dxBest = pickBestTrial(groupTrials.filter((t) => t.trialLimb === 'DX'));
+    const bothBest = pickBestTrial(groupTrials.filter((t) => t.trialLimb === 'TRIAL'));
+    if (bothBest) Object.assign(metrics, bothBest.metrics);
+    if (sxBest) Object.assign(metrics, sxBest.metrics);
+    if (dxBest) Object.assign(metrics, dxBest.metrics);
+  } else {
+    const best = pickBestTrial(groupTrials);
+    if (best) {
+      Object.assign(metrics, best.metrics);
+      (best.customMetricsList || []).forEach((cm) => {
+        if (!customMap[cm.testType]) customMap[cm.testType] = [];
+        customMap[cm.testType].push({
+          metric_name: cm.metric_name,
+          unit: cm.unit,
+          is_bilateral_lr: cm.is_bilateral_lr,
+          metric_value_sx: cm.metric_value_sx,
+          metric_value_dx: cm.metric_value_dx
+        });
+      });
+    }
   }
 
   return {
-    vald_test_id: `dynamo:${testId}`,
-    source: 'dynamo',
+    vald_test_id: valdIds[0],
+    vald_test_ids: valdIds,
+    source: first.source,
     data_valutazione: isoDate,
-    category: 'ISO_QUAD',
-    test_module: 'ISO_EXT',
-    iso_leg_ext_sx: sxMax !== null ? round(sxMax, 1) : null,
-    iso_leg_ext_dx: dxMax !== null ? round(dxMax, 1) : null,
-    custom_metrics: {}
+    category,
+    test_module: first.testModule,
+    trials: groupTrials.map((t, idx) => ({ ...t, trialNumber: idx + 1 })),
+    custom_metrics: customMap,
+    ...metrics
   };
 }
 
@@ -529,18 +611,15 @@ export default async function handler(req, res) {
       )
     );
     const bodyMassKg = Number(body.patientBodyMassKg) > 0 ? Number(body.patientBodyMassKg) : 75;
-    const modifiedFromUtc =
-      body.modifiedFromUtc || '2020-01-01T00:00:00.000Z';
+    const modifiedFromUtc = body.modifiedFromUtc || '2020-01-01T00:00:00.000Z';
 
     const tid = encodeURIComponent(creds.tenantId);
     const pid = encodeURIComponent(profileId);
     const sinceEnc = encodeURIComponent(modifiedFromUtc);
     const warnings = [];
-    const importedRecords = [];
+    const allExtractedTrials = [];
 
-    // =========================================================================
     // 1. FORCEDECKS EUW SYNC
-    // =========================================================================
     try {
       const resultDefsMap = await fetchForceDecksResultDefinitions(creds);
       const fdUrls = [
@@ -552,9 +631,7 @@ export default async function handler(req, res) {
       for (const fdUrl of fdUrls) {
         const resp = await valdApiFetch(fdUrl, creds);
         if (!resp.ok) {
-          if (resp.status !== 404 && resp.status !== 204) {
-            warnings.push(`ForceDecks ${resp.status}`);
-          }
+          if (resp.status !== 404 && resp.status !== 204) warnings.push(`ForceDecks ${resp.status}`);
           continue;
         }
         if (resp.status === 204) {
@@ -573,9 +650,7 @@ export default async function handler(req, res) {
         return !existingSet.has(`forcedecks:${tId}`) && !existingSet.has(tId);
       });
 
-      // Fetch trials in piccoli batch per evitare rate limit / timeout serverless
-      const limitedFdTests = newFdTests.slice(0, 25);
-      for (const fdTest of limitedFdTests) {
+      for (const fdTest of newFdTests.slice(0, 30)) {
         const testId = String(fdTest.testId || fdTest.id).trim();
         const trialUrls = [
           `${VALD_FORCEDECKS_BASE}/v2019q3/teams/${tid}/tests/${encodeURIComponent(testId)}/trials`,
@@ -590,16 +665,22 @@ export default async function handler(req, res) {
           trials = extractList(tJson, ['trials', 'items', 'data']);
           break;
         }
-        const mapped = mapForceDecksToRecord(fdTest, trials, resultDefsMap, bodyMassKg);
-        if (mapped) importedRecords.push(mapped);
+        trials.forEach((tr, idx) => {
+          const parsedTrial = extractSingleForceDecksTrial(
+            tr,
+            idx,
+            fdTest,
+            resultDefsMap,
+            bodyMassKg
+          );
+          if (parsedTrial) allExtractedTrials.push(parsedTrial);
+        });
       }
     } catch (fdErr) {
       warnings.push(`ForceDecks: ${fdErr?.message || 'errore'}`);
     }
 
-    // =========================================================================
     // 2. DYNAMO EUW SYNC
-    // =========================================================================
     try {
       const dyUrls = [
         `${VALD_DYNAMO_BASE}/v2022q2/teams/${tid}/tests?athleteId=${pid}&testFromUtc=${sinceEnc}`,
@@ -610,9 +691,7 @@ export default async function handler(req, res) {
       for (const dyUrl of dyUrls) {
         const resp = await valdApiFetch(dyUrl, creds);
         if (!resp.ok) {
-          if (resp.status !== 404 && resp.status !== 204) {
-            warnings.push(`DynaMo ${resp.status}`);
-          }
+          if (resp.status !== 404 && resp.status !== 204) warnings.push(`DynaMo ${resp.status}`);
           continue;
         }
         if (resp.status === 204) {
@@ -631,7 +710,7 @@ export default async function handler(req, res) {
         return !existingSet.has(`dynamo:${tId}`) && !existingSet.has(tId);
       });
 
-      for (const dyTest of newDyTests.slice(0, 25)) {
+      for (const dyTest of newDyTests.slice(0, 30)) {
         let fullTest = dyTest;
         const hasInlineReps =
           Array.isArray(dyTest.repetitionTypeSummaries) || Array.isArray(dyTest.repetitions);
@@ -646,17 +725,32 @@ export default async function handler(req, res) {
             if (detailJson) fullTest = { ...dyTest, ...detailJson };
           }
         }
-        const mapped = mapDynamoTestToRecord(fullTest);
-        if (mapped) importedRecords.push(mapped);
+        const dyTrials = extractDynamoTrials(fullTest);
+        allExtractedTrials.push(...dyTrials);
       }
     } catch (dyErr) {
       warnings.push(`DynaMo: ${dyErr?.message || 'errore'}`);
     }
 
+    // Raggruppa tutti i trials dello stesso giorno e stessa tipologia in un'unica valutazione giornaliera
+    const groupedMap = new Map();
+    allExtractedTrials
+      .sort((a, b) => String(a.recordedAt || '').localeCompare(String(b.recordedAt || '')))
+      .forEach((tr) => {
+        const gKey = `${tr.data_valutazione}::${tr.category}`;
+        if (!groupedMap.has(gKey)) groupedMap.set(gKey, []);
+        groupedMap.get(gKey).push(tr);
+      });
+
+    const records = Array.from(groupedMap.values()).map((groupTrials) =>
+      buildBestFallbackRecordFromTrials(groupTrials)
+    );
+
     return res.status(200).json({
       ok: true,
-      importedCount: importedRecords.length,
-      records: importedRecords,
+      importedCount: records.length,
+      totalTrialsCount: allExtractedTrials.length,
+      records,
       warnings
     });
   } catch (err) {
