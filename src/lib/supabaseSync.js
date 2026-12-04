@@ -142,6 +142,14 @@ export async function updatePatientInCloud(patient) {
     }
 
     console.log('✅ [Supabase Cloud] Paziente aggiornato con successo (ID:', patient.id, ')');
+    if (patient.vald_profile_id !== undefined) {
+      try {
+        await supabase
+          .from('pazienti')
+          .update({ vald_profile_id: patient.vald_profile_id || null })
+          .eq('id', patient.id);
+      } catch (_) {}
+    }
     return { success: true, data: data[0] };
   } catch (err) {
     console.error('❌ [Supabase Cloud] Eccezione updatePatientInCloud:', err);
@@ -202,6 +210,15 @@ export async function savePatientToCloud(patient, isNew = false) {
     if (error) {
       console.error('❌ [Supabase Cloud] Errore salvataggio paziente:', error.message, error);
       return false;
+    }
+
+    if (patient.vald_profile_id && data?.[0]?.id) {
+      try {
+        await supabase
+          .from('pazienti')
+          .update({ vald_profile_id: patient.vald_profile_id })
+          .eq('id', data[0].id);
+      } catch (_) {}
     }
 
     return Boolean(data && data.length > 0);

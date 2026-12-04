@@ -1,9 +1,15 @@
 import React, { useState } from 'react';
-import { Menu, Link2, Check, UserCheck } from 'lucide-react';
+import { Menu, Link2, Check, UserCheck, Activity } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import LogoN from './LogoN';
 
-export default function Header({ onToggleMobileSidebar, currentView, onSwitchToClientView }) {
+export default function Header({
+  onToggleMobileSidebar,
+  currentView,
+  onSwitchToClientView,
+  valdConnected = false,
+  onOpenValdModal
+}) {
   const { role, user } = useAuth();
   const isPortal = currentView === 'client-portal' || role === 'patient';
   const [copiedStaffLink, setCopiedStaffLink] = useState(false);
@@ -65,6 +71,33 @@ export default function Header({ onToggleMobileSidebar, currentView, onSwitchToC
               {user.email}
             </span>
           )}
+
+          <button
+            type="button"
+            onClick={onOpenValdModal}
+            title="Configura integrazione diretta VALD Hub (ForceDecks & DynaMo)"
+            className={`px-3 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 border transition-all cursor-pointer shadow-2xs ${
+              valdConnected
+                ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border-emerald-300'
+                : 'bg-white hover:bg-stone-100 text-slate-800 border-stone-300'
+            }`}
+          >
+            <Activity
+              className={`w-3.5 h-3.5 shrink-0 ${
+                valdConnected ? 'text-emerald-600' : 'text-slate-500'
+              }`}
+            />
+            <span>VALD Hub</span>
+            <span
+              className={`ml-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-black ${
+                valdConnected
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-stone-200 text-slate-700'
+              }`}
+            >
+              {valdConnected ? 'Connesso ✓' : 'Non collegato'}
+            </span>
+          </button>
 
           <button
             type="button"

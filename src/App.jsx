@@ -13,6 +13,8 @@ import ClientPortal from './components/ClientPortal';
 import StaffAccessView from './components/StaffAccessView';
 import SqlViewerModal from './components/SqlViewerModal';
 import PrintConfiguratorModal from './components/PrintConfiguratorModal';
+import ValdSettingsModal from './components/ValdSettingsModal';
+import { checkValdConnectionStatus } from './utils/valdSync';
 import { BibliografiaView } from './components/ModalLibreriaScientifica';
 import { X, Save, AlertTriangle } from 'lucide-react';
 import { supabase } from './lib/supabase';
@@ -44,7 +46,17 @@ function MainApp() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [sqlModalOpen, setSqlModalOpen] = useState(false);
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
+  const [valdModalOpen, setValdModalOpen] = useState(false);
+  const [valdStatus, setValdStatus] = useState({ connected: false, tenantId: '', clientIdHint: '' });
   const [dbErrorBanner, setDbErrorBanner] = useState('');
+
+  useEffect(() => {
+    if (role !== 'patient' && !onStaffRoute) {
+      checkValdConnectionStatus().then((status) => {
+        if (status && typeof status === 'object') setValdStatus(status);
+      });
+    }
+  }, [role, onStaffRoute]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -279,6 +291,8 @@ function MainApp() {
         onToggleMobileSidebar={() => setMobileOpen(!mobileOpen)}
         currentView={currentView}
         onSwitchToClientView={() => setCurrentView('client-portal')}
+        valdConnected={Boolean(valdStatus?.connected)}
+        onOpenValdModal={() => setValdModalOpen(true)}
       />
 
       {dbErrorBanner && (
@@ -332,6 +346,7 @@ function MainApp() {
                 patient={selectedPatient}
                 onBack={() => setCurrentView('patients')}
                 onUpdatePatient={handleUpdatePatient}
+                valdConnected={Boolean(valdStatus?.connected)}
               />
             )}
 
@@ -351,6 +366,14 @@ function MainApp() {
         patient={selectedPatient}
         patients={patients}
         onPatientReportSaved={handlePatientReportSaved}
+        valdConnected={Boolean(valdStatus?.connected)}
+      />
+
+      <ValdSettingsModal
+        isOpen={valdModalOpen}
+        onClose={() => setValdModalOpen(false)}
+        initialStatus={valdStatus}
+        onConnected={(nextStatus) => setValdStatus(nextStatus)}
       />
 
       {showNewPatientModal && (

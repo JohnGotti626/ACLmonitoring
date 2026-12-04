@@ -1012,6 +1012,21 @@ export const createTestObject = (newValData, patientId, testIndex = 1) => {
   const existingModuleDates = newValData.module_dates || {};
   const customMetricsClean = sanitizeCustomMetricsMap(newValData.custom_metrics);
 
+  const rawValdIds = [];
+  if (Array.isArray(newValData.vald_test_ids)) {
+    newValData.vald_test_ids.forEach((vid) => {
+      if (vid) rawValdIds.push(String(vid).trim());
+    });
+  }
+  if (newValData.vald_test_id) {
+    String(newValData.vald_test_id)
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .forEach((vid) => rawValdIds.push(vid));
+  }
+  const uniqueValdIds = Array.from(new Set(rawValdIds));
+
   const newTest = {
     id: newValData.id || `test-${newNum}-${Date.now()}`,
     patient_id: patientId,
@@ -1025,6 +1040,8 @@ export const createTestObject = (newValData, patientId, testIndex = 1) => {
       ...existingModuleDates,
       [testModule]: evalDateFormatted
     },
+    vald_test_id: uniqueValdIds.length > 0 ? uniqueValdIds.join(',') : null,
+    vald_test_ids: uniqueValdIds,
     custom_metrics: customMetricsClean,
     date: evalDateFormatted,
     data_valutazione: evalDateIso,
@@ -1176,6 +1193,15 @@ export function mergeTestIntoSession(existingSession, newPartialData, patientId)
 
   const mergedCustomMetrics = mergeCustomMetricsMaps(base.custom_metrics, incoming.custom_metrics);
 
+  const mergedValdIds = Array.from(
+    new Set([
+      ...(Array.isArray(base.vald_test_ids) ? base.vald_test_ids : []),
+      ...(base.vald_test_id ? String(base.vald_test_id).split(',').map((s) => s.trim()).filter(Boolean) : []),
+      ...(Array.isArray(incoming.vald_test_ids) ? incoming.vald_test_ids : []),
+      ...(incoming.vald_test_id ? String(incoming.vald_test_id).split(',').map((s) => s.trim()).filter(Boolean) : [])
+    ])
+  );
+
   // Costruisce i valori grezzi uniti AZZERANDO i vecchi campi derivati di `base`
   // così `createTestObject` ricalcola da zero LSI, H/Q Ratio, N/kg e RSI sui nuovi valori SX/DX.
   const mergedRaw = {
@@ -1190,6 +1216,8 @@ export function mergeTestIntoSession(existingSession, newPartialData, patientId)
     ginocchio_operato: resolveOperatedLimb(newPartialData, resolveOperatedLimb(base, 'DX')),
     fase_riabilitativa: newPartialData.fase_riabilitativa || base.fase_riabilitativa,
     valutatore: newPartialData.valutatore || base.valutatore,
+    vald_test_id: mergedValdIds.length > 0 ? mergedValdIds.join(',') : null,
+    vald_test_ids: mergedValdIds,
     module_dates: {
       ...(base.module_dates || {}),
       ...(incoming.module_dates || {})
@@ -1333,12 +1361,18 @@ export function aggregateTestsIntoSessions(tests) {
 }
 
 export async function saveTestToSupabase(newTest) {
-  if (!isSupabaseConfigured) return;
+  if (!isSupabaseConfigured || !newTest) return;
   try {
     const { data, error } = await supabase
       .from('evaluations')
       .upsert([newTest], { onConflict: 'id' });
     if (error) {
+      const msg = String(error.message || '');
+      if (error.code === 'PGRST204' || error.code === '42703' || msg.includes('vald_test_id')) {
+        const { vald_test_id: _v1, vald_test_ids: _v2, ...compatTest } = newTest;
+        await supabase.from('evaluations').upsert([compatTest], { onConflict: 'id' });
+        return;
+      }
       console.warn('Info salvataggio Supabase evaluations:', error.message);
     } else {
       console.log('Test salvato con successo su Supabase evaluations:', data);

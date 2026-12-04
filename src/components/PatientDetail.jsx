@@ -16,7 +16,9 @@ import {
   Layers,
   Check,
   Loader2,
-  AlertTriangle
+  AlertTriangle,
+  RefreshCw,
+  Link2
 } from 'lucide-react';
 import TabDirettiveOperative from './tabs/TabDirettiveOperative';
 import TabBatteriaTest from './tabs/TabBatteriaTest';
@@ -32,6 +34,12 @@ import {
   formatPhaseForDisplay
 } from '../utils/phaseUtils';
 import { sortTestsByDate } from '../utils/testUtils';
+import {
+  fetchValdProfiles,
+  matchValdProfileForPatient,
+  resolvePatientValdProfileId,
+  setCachedValdProfileId
+} from '../utils/valdSync';
 
 export async function copyTextToClipboard(text) {
   if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
@@ -147,7 +155,7 @@ function getStageIdFromPatient(patient) {
   return meta.stageId || 'RETURN_TO_RUN';
 }
 
-export default function PatientDetail({ patient, onBack, onUpdatePatient }) {
+export default function PatientDetail({ patient, onBack, onUpdatePatient, valdConnected = false }) {
   // Struttura a 3 Schede:
   // 'tab1' -> Monitoraggio & Diario
   // 'tab2' -> Test & Valutazioni
@@ -158,6 +166,10 @@ export default function PatientDetail({ patient, onBack, onUpdatePatient }) {
   const [isGeneratingMagicLink, setIsGeneratingMagicLink] = useState(false);
   const [magicLinkToast, setMagicLinkToast] = useState(null);
   const [showAdvancedDirectives, setShowAdvancedDirectives] = useState(false);
+  const [valdProfiles, setValdProfiles] = useState([]);
+  const [isLoadingValdProfiles, setIsLoadingValdProfiles] = useState(false);
+  const [valdProfilesError, setValdProfilesError] = useState('');
+  const autoValdMatchedRef = React.useRef('');
 
   const [selectedPhase, setSelectedPhase] = useState(() => formatPhaseForDisplay(patient));
   const [selectedStageId, setSelectedStageId] = useState(() => getStageIdFromPatient(patient));
@@ -178,8 +190,50 @@ export default function PatientDetail({ patient, onBack, onUpdatePatient }) {
     data_intervento: patient?.data_intervento || '',
     tipo_innesto: patient?.tipo_innesto || 'STG',
     chirurgo: patient?.chirurgo || '',
-    fase_attuale: formatPhaseForDisplay(patient)
+    fase_attuale: formatPhaseForDisplay(patient),
+    vald_profile_id: resolvePatientValdProfileId(patient)
   });
+
+  const loadValdProfilesAndAutoMatch = async (forceRefresh = false) => {
+    if (!patient?.id) return;
+    setIsLoadingValdProfiles(true);
+    setValdProfilesError('');
+    try {
+      const profiles = await fetchValdProfiles();
+      setValdProfiles(profiles);
+      const currentProfileId = resolvePatientValdProfileId(patient);
+      if (!currentProfileId && (forceRefresh || autoValdMatchedRef.current !== String(patient.id))) {
+        autoValdMatchedRef.current = String(patient.id);
+        const match = matchValdProfileForPatient(patient, profiles);
+        if (match?.profileId) {
+          setCachedValdProfileId(patient.id, match.profileId);
+          setEditForm((prev) => ({ ...prev, vald_profile_id: match.profileId }));
+          if (typeof onUpdatePatient === 'function') {
+            onUpdatePatient({
+              ...patient,
+              vald_profile_id: match.profileId
+            });
+          }
+        }
+      }
+    } catch (err) {
+      setValdProfilesError(err?.message || 'Impossibile leggere profili VALD.');
+    } finally {
+      setIsLoadingValdProfiles(false);
+    }
+  };
+
+  useEffect(() => {
+    if (valdConnected && patient?.id && autoValdMatchedRef.current !== String(patient.id)) {
+      loadValdProfilesAndAutoMatch(false);
+    }
+  }, [patient?.id, valdConnected]);
+
+  useEffect(() => {
+    if (showEditAnagrafica && valdConnected && valdProfiles.length === 0) {
+      loadValdProfilesAndAutoMatch(false);
+    }
+  }, [showEditAnagrafica, valdConnected]);
 
   useEffect(() => {
     if (!patient?.id) {
@@ -209,10 +263,11 @@ export default function PatientDetail({ patient, onBack, onUpdatePatient }) {
         data_intervento: patient.data_intervento || '',
         tipo_innesto: patient.tipo_innesto || 'STG',
         chirurgo: patient.chirurgo || '',
-        fase_attuale: displayP
+        fase_attuale: displayP,
+        vald_profile_id: resolvePatientValdProfileId(patient)
       });
     }
-  }, [patient?.id, patient?.email, patient?.fase_attuale, patient?.note_operative, patient?.direttive_terapista]);
+  }, [patient?.id, patient?.email, patient?.fase_attuale, patient?.note_operative, patient?.direttive_terapista, patient?.vald_profile_id]);
 
   if (!patient) return null;
 
@@ -251,6 +306,9 @@ export default function PatientDetail({ patient, onBack, onUpdatePatient }) {
 
   const handleSaveAnagrafica = (e) => {
     e.preventDefault();
+    if (patient?.id) {
+      setCachedValdProfileId(patient.id, editForm.vald_profile_id || '');
+    }
     if (onUpdatePatient) {
       const displayP = formatPhaseForDisplay(editForm.fase_attuale);
       const normP = normalizePhaseForDb(editForm.fase_attuale);
@@ -734,6 +792,7 @@ export default function PatientDetail({ patient, onBack, onUpdatePatient }) {
               activePhase={selectedPhase}
               onSelectPhase={handlePhaseChange}
               onSaveTest={handleSaveNewTest}
+              valdConnected={valdConnected}
             />
           </UIErrorBoundary>
         )}
@@ -753,6 +812,12 @@ export default function PatientDetail({ patient, onBack, onUpdatePatient }) {
         isOpen={isPrintModalOpen}
         onClose={() => setIsPrintModalOpen(false)}
         patient={patient}
+        valdConnected={valdConnected}
+        onPatientReportSaved={
+          onUpdatePatient
+            ? (_pid, reportPatch) => onUpdatePatient({ ...patient, ...reportPatch })
+            : undefined
+        }
       />
 
       {/* Modal Modifica Dati Anagrafici e Clinici Paziente */}
@@ -874,6 +939,46 @@ export default function PatientDetail({ patient, onBack, onUpdatePatient }) {
                     ))}
                   </select>
                 </div>
+              </div>
+
+              <div className="p-3 rounded-2xl bg-[#faf9f6] border border-stone-200 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-slate-800 font-extrabold flex items-center gap-1.5">
+                    <Link2 className="w-3.5 h-3.5 text-blue-600" />
+                    <span>Profilo VALD abbinato</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => loadValdProfilesAndAutoMatch(true)}
+                    disabled={isLoadingValdProfiles}
+                    className="text-[11px] font-bold text-blue-600 hover:underline flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${isLoadingValdProfiles ? 'animate-spin' : ''}`} />
+                    <span>{isLoadingValdProfiles ? 'Caricamento...' : 'Aggiorna profili VALD'}</span>
+                  </button>
+                </div>
+                <select
+                  value={editForm.vald_profile_id || ''}
+                  onChange={(e) => setEditForm({ ...editForm, vald_profile_id: e.target.value })}
+                  className="w-full bg-white border border-stone-300 rounded-xl p-2.5 text-slate-900 font-bold focus:border-blue-600 focus:outline-none cursor-pointer"
+                >
+                  <option value="">— Non abbinato —</option>
+                  {editForm.vald_profile_id &&
+                    !valdProfiles.some((p) => p.profileId === editForm.vald_profile_id) && (
+                      <option value={editForm.vald_profile_id}>
+                        ID salvato: {editForm.vald_profile_id}
+                      </option>
+                    )}
+                  {valdProfiles.map((vp) => (
+                    <option key={vp.profileId} value={vp.profileId}>
+                      {vp.fullName}
+                      {vp.dateOfBirth ? ` (${String(vp.dateOfBirth).slice(0, 10)})` : ''}
+                    </option>
+                  ))}
+                </select>
+                {valdProfilesError && (
+                  <p className="text-[11px] text-amber-700 font-semibold">{valdProfilesError}</p>
+                )}
               </div>
 
               <div className="pt-3 border-t border-stone-200 flex justify-end gap-2">

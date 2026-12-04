@@ -178,7 +178,8 @@ BEGIN
             ADD COLUMN IF NOT EXISTS fase_attuale TEXT DEFAULT 'Fase 1',
             ADD COLUMN IF NOT EXISTS fase_riabilitativa TEXT DEFAULT 'Fase 1',
             ADD COLUMN IF NOT EXISTS direttive_terapista TEXT DEFAULT NULL,
-            ADD COLUMN IF NOT EXISTS custom_metrics_template JSONB DEFAULT '{}'::jsonb;
+            ADD COLUMN IF NOT EXISTS custom_metrics_template JSONB DEFAULT '{}'::jsonb,
+            ADD COLUMN IF NOT EXISTS vald_profile_id TEXT DEFAULT NULL;
     END IF;
 
     IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'evaluations') THEN
@@ -187,9 +188,29 @@ BEGIN
             ADD COLUMN IF NOT EXISTS session_name TEXT DEFAULT NULL,
             ADD COLUMN IF NOT EXISTS test_module TEXT DEFAULT 'ALL',
             ADD COLUMN IF NOT EXISTS module_dates JSONB DEFAULT '{}'::jsonb,
-            ADD COLUMN IF NOT EXISTS custom_metrics JSONB DEFAULT '{}'::jsonb;
+            ADD COLUMN IF NOT EXISTS custom_metrics JSONB DEFAULT '{}'::jsonb,
+            ADD COLUMN IF NOT EXISTS vald_test_id TEXT DEFAULT NULL;
     END IF;
 END $$;
+
+-- Credenziali integrazione VALD Hub (lette solo dalle API route server-side /api/vald/*)
+CREATE TABLE IF NOT EXISTS public.vald_integrations (
+    id TEXT PRIMARY KEY DEFAULT 'default',
+    client_id TEXT NOT NULL,
+    client_secret TEXT NOT NULL,
+    tenant_id TEXT NOT NULL,
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+ALTER TABLE public.vald_integrations ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "staff_vald_integrations_all" ON public.vald_integrations;
+CREATE POLICY "staff_vald_integrations_all"
+    ON public.vald_integrations
+    FOR ALL
+    TO anon, authenticated
+    USING ((SELECT public.is_admin_or_therapist()))
+    WITH CHECK ((SELECT public.is_admin_or_therapist()));
 
 -- ====================================================================
 -- 6. CARDIO BUILDER MULTI-BLOCCO (Tabella `cardio_logs` + JSONB)

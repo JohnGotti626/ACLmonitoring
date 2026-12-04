@@ -14,7 +14,9 @@ import {
   Sliders,
   Trash2,
   X,
-  AlertTriangle
+  AlertTriangle,
+  RefreshCw,
+  Link2
 } from 'lucide-react';
 import ModalNuovaValutazione from '../ModalNuovaValutazione';
 import GraficoMultimetrica from '../GraficoMultimetrica';
@@ -35,6 +37,10 @@ import {
   resolveOperatedLimb,
   hideCustomMetricInSupabase
 } from '../../utils/testUtils';
+import {
+  resolvePatientValdProfileId,
+  syncValdTestsForPatient
+} from '../../utils/valdSync';
 import { UIErrorBoundary } from '../UIErrorBoundary';
 
 const safeFixed = (val, decimals = 1, fallback = 'N/A') => {
@@ -501,7 +507,8 @@ export default function TabBatteriaTest({
   selectedPhase: externalSelectedPhase,
   activePhase,
   onSelectPhase,
-  onSaveTest
+  onSaveTest,
+  valdConnected = false
 }) {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingTest, setEditingTest] = useState(null);
@@ -509,6 +516,9 @@ export default function TabBatteriaTest({
   const [groupByReportSession, setGroupByReportSession] = useState(true);
   const [activeSubTab, setActiveSubTab] = useState('CMJ_BILATERAL');
   const [sessionToDelete, setSessionToDelete] = useState(null);
+  const [isSyncingVald, setIsSyncingVald] = useState(false);
+  const [valdSyncBanner, setValdSyncBanner] = useState('');
+  const autoValdSyncRef = React.useRef('');
   const operatedLimb = resolveOperatedLimb(patient, 'DX');
 
   const getDefaultModuleForSubTab = (subTab) => {
@@ -619,6 +629,55 @@ export default function TabBatteriaTest({
   }, [patient?.id, patientTestsSignature]);
 
   const testsHistorySignature = JSON.stringify(testsHistory);
+  const linkedValdProfileId = resolvePatientValdProfileId(patient);
+
+  const handleSyncValdNow = async (isManual = false) => {
+    const pidProfile = resolvePatientValdProfileId(patient);
+    if (!pidProfile) {
+      if (isManual) {
+        setValdSyncBanner('Abbina prima il profilo VALD in "Modifica Anagrafica".');
+        setTimeout(() => setValdSyncBanner(''), 3500);
+      }
+      return;
+    }
+    setIsSyncingVald(true);
+    if (isManual) setValdSyncBanner('');
+    try {
+      const res = await syncValdTestsForPatient({
+        patient: { ...patient, tests: testsHistory },
+        valdProfileId: pidProfile
+      });
+      if (res.importedCount > 0 && Array.isArray(res.updatedTests)) {
+        setTestsHistory(res.updatedTests);
+        if (res.updatedTests.length > 0) {
+          setSelectedTestId(res.updatedTests[res.updatedTests.length - 1].id);
+        }
+        if (typeof onSaveTest === 'function') {
+          onSaveTest(res.updatedTests);
+        }
+        setValdSyncBanner(`+${res.importedCount} nuovi test importati da VALD Hub ✓`);
+        setTimeout(() => setValdSyncBanner(''), 4000);
+      } else if (isManual) {
+        setValdSyncBanner('VALD Hub già aggiornato ✓');
+        setTimeout(() => setValdSyncBanner(''), 3000);
+      }
+    } catch (err) {
+      if (isManual) {
+        setValdSyncBanner(err?.message || 'Errore sincronizzazione VALD Hub.');
+        setTimeout(() => setValdSyncBanner(''), 4500);
+      }
+    } finally {
+      setIsSyncingVald(false);
+    }
+  };
+
+  React.useEffect(() => {
+    if (!patient?.id || !linkedValdProfileId || !valdConnected) return;
+    const syncKey = `${patient.id}::${linkedValdProfileId}`;
+    if (autoValdSyncRef.current === syncKey) return;
+    autoValdSyncRef.current = syncKey;
+    handleSyncValdNow(false);
+  }, [patient?.id, linkedValdProfileId, valdConnected]);
 
   const displayedSessions = useMemo(() => {
     if (groupByReportSession) {
@@ -1569,6 +1628,22 @@ export default function TabBatteriaTest({
             </div>
 
             <div className="flex flex-wrap items-center gap-2 self-start xl:self-auto print:hidden">
+              {(valdConnected || linkedValdProfileId) && (
+                <button
+                  type="button"
+                  disabled={isSyncingVald}
+                  onClick={() => handleSyncValdNow(true)}
+                  title={
+                    linkedValdProfileId
+                      ? 'Scarica automaticamente nuovi test ForceDecks / DynaMo da VALD Hub'
+                      : 'Abbina un profilo VALD in Modifica Anagrafica'
+                  }
+                  className="px-3.5 py-2 bg-emerald-100/80 hover:bg-emerald-200/70 disabled:opacity-60 text-emerald-900 border border-emerald-300/60 font-bold rounded-xl text-xs flex items-center gap-1.5 transition-all cursor-pointer shrink-0 shadow-none"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 text-emerald-800 ${isSyncingVald ? 'animate-spin' : ''}`} />
+                  <span>{isSyncingVald ? 'Sincronizzazione...' : 'Sincronizza ora'}</span>
+                </button>
+              )}
 
               {activeTest && (
                 <>
@@ -1613,6 +1688,13 @@ export default function TabBatteriaTest({
           </div>
 
           {/* Sotto-Tab per Dominio filtrate per Fase */}
+          {valdSyncBanner && (
+            <div className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold flex items-center gap-2 print:hidden">
+              <Link2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+              <span>{valdSyncBanner}</span>
+            </div>
+          )}
+
           <div className="flex items-center gap-1.5 flex-nowrap overflow-x-auto scrollbar-none p-1.5 bg-slate-200/50 rounded-xl border border-slate-300/60 print:hidden">
             {visibleSubTabs.map((tab) => {
               const isActive = activeSubTab === tab.id;

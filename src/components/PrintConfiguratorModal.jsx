@@ -38,6 +38,10 @@ import {
   mergeCustomMetricsMaps,
   sortTestsByDate
 } from '../utils/testUtils';
+import {
+  resolvePatientValdProfileId,
+  syncValdTestsForPatient
+} from '../utils/valdSync';
 
 // ============================================================================
 // 1. DATABASE CITAZIONI SCIENTIFICHE & RATIONALE CLINICO (MODIFICABILE DALL'UTENTE)
@@ -4030,7 +4034,14 @@ function formatSavedTimeHHMM(date = new Date()) {
   }
 }
 
-function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [], onPatientReportSaved }) {
+function PrintConfiguratorModalInner({
+  isOpen,
+  onClose,
+  patient,
+  patients = [],
+  onPatientReportSaved,
+  valdConnected = false
+}) {
   const activePatients =
     patients && patients.length > 0
       ? patients.filter(
@@ -4052,6 +4063,9 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [], 
   // Stato test caricati direttamente da Supabase (`evaluations` + `patient.tests`)
   const [supabaseTests, setSupabaseTests] = useState([]);
   const [isLoadingTests, setIsLoadingTests] = useState(false);
+  const [isSyncingValdReport, setIsSyncingValdReport] = useState(false);
+  const [valdSyncToast, setValdSyncToast] = useState('');
+  const autoValdReportSyncRef = useRef('');
 
   // Stato salvataggio report su Supabase & localStorage (draftReport separato dallo store globale)
   const [isSavingNotes, setIsSavingNotes] = useState(false);
@@ -4541,6 +4555,56 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [], 
       isMounted = false;
     };
   }, [isOpen, selectedPatientId, testsSignature]);
+
+  const handleSyncValdInReport = async (isManual = false) => {
+    const patObj = latestPatientObjRef.current;
+    const profileId = resolvePatientValdProfileId(patObj);
+    if (!patObj?.id || !profileId) {
+      if (isManual) {
+        setValdSyncToast('Profilo VALD non abbinato per questo atleta.');
+        setTimeout(() => setValdSyncToast(''), 3500);
+      }
+      return;
+    }
+    setIsSyncingValdReport(true);
+    try {
+      const baseTests = supabaseTests.length > 0 ? supabaseTests : patObj.tests || [];
+      const res = await syncValdTestsForPatient({
+        patient: { ...patObj, tests: baseTests },
+        valdProfileId: profileId
+      });
+      if (res.importedCount > 0 && Array.isArray(res.updatedTests)) {
+        setSupabaseTests(res.updatedTests);
+        if (typeof onPatientReportSaved === 'function') {
+          onPatientReportSaved(patObj.id, { tests: res.updatedTests });
+        }
+        setValdSyncToast(`+${res.importedCount} test VALD importati ✓`);
+        setTimeout(() => setValdSyncToast(''), 4000);
+      } else if (isManual) {
+        setValdSyncToast('Test VALD già aggiornati ✓');
+        setTimeout(() => setValdSyncToast(''), 3000);
+      }
+    } catch (err) {
+      if (isManual) {
+        setValdSyncToast(err?.message || 'Errore sincronizzazione VALD.');
+        setTimeout(() => setValdSyncToast(''), 4000);
+      }
+    } finally {
+      setIsSyncingValdReport(false);
+    }
+  };
+
+  // Importazione automatica in background all'apertura del Report per atleta abbinato su VALD Hub
+  useEffect(() => {
+    if (!isOpen || !valdConnected || isLoadingTests) return;
+    const patObj = latestPatientObjRef.current;
+    const profileId = resolvePatientValdProfileId(patObj);
+    if (!patObj?.id || !profileId) return;
+    const key = `${patObj.id}::${profileId}`;
+    if (autoValdReportSyncRef.current === key) return;
+    autoValdReportSyncRef.current = key;
+    handleSyncValdInReport(false);
+  }, [isOpen, selectedPatientId, valdConnected, isLoadingTests]);
 
   // Salvataggio esplicito completo ("Salva Report") di tutte le configurazioni atleta
   const handleSaveNotesToSupabase = async () => {
@@ -5341,15 +5405,34 @@ function PrintConfiguratorModalInner({ isOpen, onClose, patient, patients = [], 
               </div>
 
               <div>
-                <label className="block font-bold text-slate-200 mb-1 flex items-center justify-between">
+                <label className="block font-bold text-slate-200 mb-1 flex items-center justify-between gap-2">
                   <span className="flex items-center gap-1.5">
                     <Calendar className="w-3.5 h-3.5 text-cyan-400" />
-                    <span>2. Dati Test da caricare (Supabase):</span>
+                    <span>2. Dati Test da caricare (Supabase / VALD):</span>
                   </span>
-                  {isLoadingTests && (
-                    <RefreshCw className="w-3 h-3 text-cyan-400 animate-spin" />
-                  )}
+                  <div className="flex items-center gap-1.5">
+                    {(valdConnected || resolvePatientValdProfileId(activePatientObj)) && (
+                      <button
+                        type="button"
+                        disabled={isSyncingValdReport}
+                        onClick={() => handleSyncValdInReport(true)}
+                        title="Scarica nuovi test ForceDecks / DynaMo da VALD Hub"
+                        className="px-2 py-0.5 rounded-lg bg-emerald-950 hover:bg-emerald-900 disabled:opacity-50 text-emerald-300 border border-emerald-500/40 text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                      >
+                        <RefreshCw className={`w-2.5 h-2.5 ${isSyncingValdReport ? 'animate-spin' : ''}`} />
+                        <span>{isSyncingValdReport ? 'Sync...' : 'Sincronizza ora'}</span>
+                      </button>
+                    )}
+                    {isLoadingTests && (
+                      <RefreshCw className="w-3 h-3 text-cyan-400 animate-spin" />
+                    )}
+                  </div>
                 </label>
+                {valdSyncToast && (
+                  <div className="mb-1.5 text-[10px] font-bold text-emerald-300 bg-emerald-950/70 border border-emerald-500/30 rounded-lg px-2 py-1">
+                    {valdSyncToast}
+                  </div>
+                )}
                 <select
                   value={selectedSessionId}
                   onChange={(e) => setSelectedSessionId(e.target.value)}
