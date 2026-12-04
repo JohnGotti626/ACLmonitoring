@@ -72,7 +72,7 @@ export default async function handler(req, res) {
       });
     }
 
-    // 1. Autenticazione OAuth2 ufficiale su https://security.valdperformance.com/connect/token
+    // 1. Autenticazione OAuth2 ufficiale su https://auth.prd.vald.com/oauth/token
     await getValdAccessToken(creds, true);
 
     // 2. Verifica Tenant ID sugli endpoint ufficiali VALD Europa (Profiles / ForceDecks)

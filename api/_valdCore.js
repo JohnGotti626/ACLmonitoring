@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 
-export const VALD_TOKEN_URL = 'https://security.valdperformance.com/connect/token';
+export const VALD_TOKEN_URL = 'https://auth.prd.vald.com/oauth/token';
 export const VALD_PROFILES_BASE = 'https://prd-euw-api-externalprofile.valdperformance.com';
 export const VALD_FORCEDECKS_BASE = 'https://prd-euw-api-extforcedecks.valdperformance.com';
 export const VALD_DYNAMO_BASE = 'https://prd-euw-api-extdynamo.valdperformance.com';
@@ -260,8 +260,8 @@ export async function readRequestJsonBody(req) {
 }
 
 /**
- * Richiede e mette in cache il token OAuth2 Client Credentials esclusivamente su
- * https://security.valdperformance.com/connect/token
+ * Richiede e mette in cache il token OAuth2 Client Credentials verso Auth0 VALD:
+ * POST https://auth.prd.vald.com/oauth/token (JSON body con audience: "vald-api-external")
  */
 export async function getValdAccessToken(credsInput, forceRefresh = false) {
   const creds = sanitizeCredentials(credsInput);
@@ -275,10 +275,11 @@ export async function getValdAccessToken(credsInput, forceRefresh = false) {
     return cached.accessToken;
   }
 
-  const formParams = new URLSearchParams({
+  const jsonBody = JSON.stringify({
     grant_type: 'client_credentials',
     client_id: creds.clientId,
-    client_secret: creds.clientSecret
+    client_secret: creds.clientSecret,
+    audience: 'vald-api-external'
   });
 
   let tokenResp;
@@ -286,10 +287,10 @@ export async function getValdAccessToken(credsInput, forceRefresh = false) {
     tokenResp = await fetch(VALD_TOKEN_URL, {
       method: 'POST',
       headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
+        'Content-Type': 'application/json',
         Accept: 'application/json'
       },
-      body: formParams.toString(),
+      body: jsonBody,
       signal: AbortSignal.timeout(15000)
     });
   } catch (networkErr) {

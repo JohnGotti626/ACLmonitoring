@@ -1,7 +1,7 @@
 // Supabase Edge Function fallback (`vald-proxy`) per ambienti senza Vercel /api routes
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
-const VALD_TOKEN_URL = 'https://security.valdperformance.com/connect/token';
+const VALD_TOKEN_URL = 'https://auth.prd.vald.com/oauth/token';
 const VALD_PROFILES_BASE = 'https://prd-euw-api-externalprofile.valdperformance.com';
 const VALD_FORCEDECKS_BASE = 'https://prd-euw-api-extforcedecks.valdperformance.com';
 const VALD_DYNAMO_BASE = 'https://prd-euw-api-extdynamo.valdperformance.com';
@@ -36,17 +36,18 @@ function cleanCreds(raw: Record<string, unknown>) {
 }
 
 async function getOAuthToken(creds: { clientId: string; clientSecret: string }) {
-  const form = new URLSearchParams({
+  const jsonBody = JSON.stringify({
     grant_type: 'client_credentials',
     client_id: creds.clientId,
-    client_secret: creds.clientSecret
+    client_secret: creds.clientSecret,
+    audience: 'vald-api-external'
   });
   let resp: Response;
   try {
     resp = await fetch(VALD_TOKEN_URL, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
-      body: form.toString()
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: jsonBody
     });
   } catch (err) {
     throw new Error(formatErr(err, `Connessione a ${VALD_TOKEN_URL} fallita`));
