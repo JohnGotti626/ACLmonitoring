@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import ModalNuovaValutazione from '../ModalNuovaValutazione';
 import ValdTrialsModal from '../ValdTrialsModal';
+import ValdMetricsCatalogModal from '../ValdMetricsCatalogModal';
 import GraficoMultimetrica from '../GraficoMultimetrica';
 import {
   createTestObject,
@@ -45,7 +46,8 @@ import {
   persistSingleValdSession,
   recalculateAllPatientValdSessions,
   resolvePatientValdProfileId,
-  syncValdTestsForPatient
+  syncValdTestsForPatient,
+  collectValdMetricCatalogForTestType
 } from '../../utils/valdSync';
 import { UIErrorBoundary } from '../UIErrorBoundary';
 
@@ -523,6 +525,7 @@ export default function TabBatteriaTest({
   const [activeSubTab, setActiveSubTab] = useState('CMJ_BILATERAL');
   const [sessionToDelete, setSessionToDelete] = useState(null);
   const [trialsModalSession, setTrialsModalSession] = useState(null);
+  const [valdCatalogOpen, setValdCatalogOpen] = useState(false);
   const [valdCalcMode, setValdCalcMode] = useState(() => getDefaultValdCalcMode());
   const [isSyncingVald, setIsSyncingVald] = useState(false);
   const [valdSyncBanner, setValdSyncBanner] = useState('');
@@ -638,6 +641,15 @@ export default function TabBatteriaTest({
 
   const testsHistorySignature = JSON.stringify(testsHistory);
   const linkedValdProfileId = resolvePatientValdProfileId(patient);
+  const activeSubTabCatalogCount = useMemo(
+    () =>
+      collectValdMetricCatalogForTestType(
+        testsHistory,
+        getCustomTestTypesForSubTab(activeSubTab),
+        operatedLimb
+      ).length,
+    [testsHistory, testsHistorySignature, activeSubTab, operatedLimb]
+  );
 
   const handleSyncValdNow = async (isManual = false) => {
     const pidProfile = resolvePatientValdProfileId(patient);
@@ -1576,12 +1588,17 @@ export default function TabBatteriaTest({
             const dx = toStrictNullOrNumber(found.metric_value_dx, true);
             if (sx === null && dx === null) return null;
             const lsi = calcRatioLsi(sx, dx, operatedLimb);
+            const lsiNum = lsi !== null ? parseFloat(lsi) : null;
+            const deficitPct = lsiNum !== null ? parseFloat((lsiNum - 100).toFixed(1)) : null;
             const u = cmDef.unit ? ` ${cmDef.unit}` : '';
             return {
               title: `${cmDef.metricName} (SX vs DX)`,
               sx: sx !== null ? `${sx}${u}` : 'N/A',
               dx: dx !== null ? `${dx}${u}` : 'N/A',
-              asym: lsi !== null ? `LSI: ${lsi}%` : 'LSI: N/A'
+              asym:
+                lsi !== null
+                  ? `LSI: ${lsi}% • Deficit: ${deficitPct > 0 ? `+${deficitPct}` : deficitPct}%`
+                  : 'LSI: N/A'
             };
           }
         };
@@ -1765,23 +1782,40 @@ export default function TabBatteriaTest({
             </div>
           )}
 
-          <div className="flex items-center gap-1.5 flex-nowrap overflow-x-auto scrollbar-none p-1.5 bg-slate-200/50 rounded-xl border border-slate-300/60 print:hidden">
-            {visibleSubTabs.map((tab) => {
-              const isActive = activeSubTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  onClick={() => setActiveSubTab(tab.id)}
-                  className={`px-3.5 py-2 rounded-lg text-xs transition-all whitespace-nowrap cursor-pointer shrink-0 border ${
-                    isActive
-                      ? 'bg-emerald-100/80 text-emerald-900 border-emerald-300/50 font-bold shadow-none'
-                      : 'border-transparent text-slate-700 hover:text-slate-900 hover:bg-slate-200/60 font-semibold'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
+          <div className="flex items-center justify-between gap-2 p-1.5 bg-slate-200/50 rounded-xl border border-slate-300/60 print:hidden">
+            <div className="flex items-center gap-1.5 flex-nowrap overflow-x-auto scrollbar-none">
+              {visibleSubTabs.map((tab) => {
+                const isActive = activeSubTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setActiveSubTab(tab.id)}
+                    className={`px-3.5 py-2 rounded-lg text-xs transition-all whitespace-nowrap cursor-pointer shrink-0 border ${
+                      isActive
+                        ? 'bg-emerald-100/80 text-emerald-900 border-emerald-300/50 font-bold shadow-none'
+                        : 'border-transparent text-slate-700 hover:text-slate-900 hover:bg-slate-200/60 font-semibold'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              onClick={() => setValdCatalogOpen(true)}
+              title="Cerca e attiva qualsiasi metrica VALD ForceDecks / DynaMo archiviata per questo test"
+              className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-emerald-50 text-slate-700 hover:text-emerald-900 border border-slate-300/80 hover:border-emerald-300 text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer shrink-0 transition-colors"
+            >
+              <Plus className="w-3.5 h-3.5 text-emerald-700" />
+              <span>Metriche</span>
+              {activeSubTabCatalogCount > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full bg-slate-100 border border-slate-300/60 font-mono text-[10px] text-slate-700">
+                  {activeSubTabCatalogCount}
+                </span>
+              )}
+            </button>
           </div>
 
           {/* TABELLA STORICO LONGITUDINALE MULTI-SESSIONE */}
@@ -2348,6 +2382,21 @@ export default function TabBatteriaTest({
         initialCategory={subTabToValdCategory(activeSubTab)}
         patient={patient}
         onSaveUpdatedSession={handleSaveUpdatedTrialsSession}
+      />
+
+      <ValdMetricsCatalogModal
+        isOpen={valdCatalogOpen}
+        onClose={() => setValdCatalogOpen(false)}
+        title={`Metriche VALD Hub — ${visibleSubTabs.find((t) => t.id === activeSubTab)?.label || activeSubTab}`}
+        patient={patient}
+        testsList={testsHistory}
+        testTypes={getCustomTestTypesForSubTab(activeSubTab)}
+        onTestsUpdated={(updatedTests) => {
+          setTestsHistory(updatedTests);
+          if (typeof onSaveTest === 'function') {
+            onSaveTest(updatedTests);
+          }
+        }}
       />
 
     </div>

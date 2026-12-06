@@ -3,8 +3,30 @@ import { TrendingUp, Percent, BarChart2 } from 'lucide-react';
 import {
   sortTestsByDate,
   extractMetricFromSingleTest,
-  toStrictNullOrNumber
+  toStrictNullOrNumber,
+  calculateLimbLsi,
+  normalizeTestTypeCode
 } from '../utils/testUtils';
+
+const SUBTAB_CUSTOM_TYPES = {
+  LSI: ['SCORE_CLINICI', 'ISO_PUSH_LEG_EXT', 'ISO_PUSH_LEG_CURL'],
+  FORZA: ['ISO_PUSH_LEG_EXT', 'ISO_PUSH_LEG_CURL', 'FORZA_ACCESSORIA'],
+  CMJ_BILATERAL: ['CMJ_BILATERALE'],
+  CMJ_SL: ['CMJ_MONOPODALICO'],
+  DJ_BILATERAL: ['RSI_DROP_JUMP'],
+  DJ_SL: ['SL_DROP_JUMP']
+};
+
+const DYNAMIC_CUSTOM_COLORS = [
+  '#0EA5E9',
+  '#8B5CF6',
+  '#EC4899',
+  '#14B8A6',
+  '#F59E0B',
+  '#6366F1',
+  '#10B981',
+  '#EF4444'
+];
 
 const parsePositiveNum = (v) => toStrictNullOrNumber(v, false);
 
@@ -123,24 +145,136 @@ export default function GraficoMultimetrica({
     return sortTestsByDate(tests || []);
   }, [tests, testsSignature]);
 
+  // Scopre dinamicamente tutte le metriche personalizzate VISIBILI (!is_hidden) per il dominio corrente
+  const allMetricConfigs = useMemo(() => {
+    const allowedTypes = new Set(SUBTAB_CUSTOM_TYPES[activeSubTab] || []);
+    const customDefs = new Map();
+    const hiddenSet = new Set();
+
+    rawTests.forEach((t) => {
+      const cmObj = t?.custom_metrics;
+      if (!cmObj || typeof cmObj !== 'object') return;
+      Object.entries(cmObj).forEach(([rawKey, arr]) => {
+        const normKey = normalizeTestTypeCode(rawKey);
+        if ((allowedTypes.size > 0 && !allowedTypes.has(normKey)) || !Array.isArray(arr)) return;
+        arr.forEach((item) => {
+          if (!item?.metric_name) return;
+          const cleanName = String(item.metric_name).trim();
+          if (!cleanName) return;
+          const ck = `${normKey}::${cleanName.toLowerCase()}`;
+          if (item.is_hidden) {
+            hiddenSet.add(ck);
+            customDefs.delete(ck);
+            return;
+          }
+          if (hiddenSet.has(ck)) return;
+          const hasBi = Boolean(
+            item.is_bilateral_lr ||
+              (item.metric_value_sx !== null && item.metric_value_sx !== undefined) ||
+              (item.metric_value_dx !== null && item.metric_value_dx !== undefined)
+          );
+          const prev = customDefs.get(ck);
+          customDefs.set(ck, {
+            testType: normKey,
+            metricName: cleanName,
+            unit: item.unit || prev?.unit || '',
+            isBilateralLR: Boolean(hasBi || prev?.isBilateralLR)
+          });
+        });
+      });
+    });
+
+    const dynamicItems = [];
+    let colorIdx = 0;
+    const findItemInTest = (t, tType, mNameLower) => {
+      const cmObj = t?.custom_metrics;
+      if (!cmObj || typeof cmObj !== 'object') return null;
+      for (const [k, arr] of Object.entries(cmObj)) {
+        if (normalizeTestTypeCode(k) !== tType || !Array.isArray(arr)) continue;
+        const found = arr.find(
+          (x) => !x.is_hidden && String(x?.metric_name || '').trim().toLowerCase() === mNameLower
+        );
+        if (found) return found;
+      }
+      return null;
+    };
+
+    customDefs.forEach((def) => {
+      const lower = def.metricName.toLowerCase();
+      if (def.isBilateralLR) {
+        const lsiColor = DYNAMIC_CUSTOM_COLORS[colorIdx % DYNAMIC_CUSTOM_COLORS.length];
+        colorIdx += 1;
+        dynamicItems.push({
+          id: `custom_lsi::${def.testType}::${def.metricName}`,
+          cleanKey: `custom_lsi_${lower}`,
+          label: `${def.metricName} (LSI %)`,
+          unit: '%',
+          color: lsiColor,
+          isDynamicCustom: true,
+          getRawValue: (t, opLimb) => {
+            const found = findItemInTest(t, def.testType, lower);
+            if (!found) return null;
+            const sx = toStrictNullOrNumber(found.metric_value_sx, true);
+            const dx = toStrictNullOrNumber(found.metric_value_dx, true);
+            if (sx === null || dx === null) return null;
+            const lsiStr = calculateLimbLsi(sx, dx, opLimb);
+            return lsiStr !== null ? parseFloat(lsiStr) : null;
+          }
+        });
+        const opColor = DYNAMIC_CUSTOM_COLORS[colorIdx % DYNAMIC_CUSTOM_COLORS.length];
+        colorIdx += 1;
+        dynamicItems.push({
+          id: `custom_op::${def.testType}::${def.metricName}`,
+          cleanKey: `custom_op_${lower}`,
+          label: `${def.metricName} (Arto Op.)`,
+          unit: def.unit || '',
+          color: opColor,
+          isDynamicCustom: true,
+          getRawValue: (t, opLimb) => {
+            const found = findItemInTest(t, def.testType, lower);
+            if (!found) return null;
+            const val = opLimb === 'SX' ? found.metric_value_sx : found.metric_value_dx;
+            return toStrictNullOrNumber(val, true);
+          }
+        });
+      } else {
+        const scColor = DYNAMIC_CUSTOM_COLORS[colorIdx % DYNAMIC_CUSTOM_COLORS.length];
+        colorIdx += 1;
+        dynamicItems.push({
+          id: `custom_scalar::${def.testType}::${def.metricName}`,
+          cleanKey: `custom_scalar_${lower}`,
+          label: def.unit ? `${def.metricName} (${def.unit})` : def.metricName,
+          unit: def.unit || '',
+          color: scColor,
+          isDynamicCustom: true,
+          getRawValue: (t) => {
+            const found = findItemInTest(t, def.testType, lower);
+            return found ? toStrictNullOrNumber(found.metric_value, true) : null;
+          }
+        });
+      }
+    });
+
+    return [...MULTIMETRIC_CONFIG, ...dynamicItems];
+  }, [rawTests, testsSignature, activeSubTab]);
+
   // Se le metriche attive non hanno alcun valore nelle sessioni registrate, attiva automaticamente le prime metriche disponibili
   useEffect(() => {
     if (rawTests.length === 0) return;
     const anyActiveHasData = activeMetrics.some((mId) => {
-      const def = MULTIMETRIC_CONFIG.find((m) => m.id === mId);
+      const def = allMetricConfigs.find((m) => m.id === mId);
       return def && rawTests.some((t) => def.getRawValue(t, operatedLimb) !== null);
     });
     if (!anyActiveHasData) {
-      const populatedIds = MULTIMETRIC_CONFIG.filter((m) =>
-        rawTests.some((t) => m.getRawValue(t, operatedLimb) !== null)
-      )
+      const populatedIds = allMetricConfigs
+        .filter((m) => rawTests.some((t) => m.getRawValue(t, operatedLimb) !== null))
         .slice(0, 3)
         .map((m) => m.id);
       if (populatedIds.length > 0) {
         setActiveMetrics(populatedIds);
       }
     }
-  }, [rawTests, testsSignature, operatedLimb]);
+  }, [rawTests, testsSignature, operatedLimb, allMetricConfigs]);
 
   const toggleMetric = (id) => {
     setActiveMetrics((prev) => {
@@ -161,13 +295,13 @@ export default function GraficoMultimetrica({
     const numTests = rawTests.length;
 
     const validCountByMetric = {};
-    MULTIMETRIC_CONFIG.forEach((m) => {
+    allMetricConfigs.forEach((m) => {
       validCountByMetric[m.id] = rawTests.filter(
         (t) => m.getRawValue(t, operatedLimb) !== null
       ).length;
     });
 
-    const activeMetricDefs = MULTIMETRIC_CONFIG.filter((m) => activeMetrics.includes(m.id));
+    const activeMetricDefs = allMetricConfigs.filter((m) => activeMetrics.includes(m.id));
     const rawSeriesByMetric = {};
     const allPlottedValues = [];
 
@@ -247,7 +381,7 @@ export default function GraficoMultimetrica({
       validCountByMetric,
       metricLinesData
     };
-  }, [rawTests, testsSignature, activeSubTab, viewMode, activeMetrics, operatedLimb]);
+  }, [rawTests, testsSignature, activeSubTab, viewMode, activeMetrics, operatedLimb, allMetricConfigs]);
 
   if (rawTests.length === 0) {
     return (
@@ -318,7 +452,7 @@ export default function GraficoMultimetrica({
 
       {/* 2. LEGENDA METRICHE COMPATTA */}
       <div className="flex flex-wrap gap-2 mb-4">
-        {MULTIMETRIC_CONFIG.map((m) => {
+        {allMetricConfigs.map((m) => {
           const isActive = activeMetrics.includes(m.id);
           const count = validCountByMetric[m.id] || 0;
           return (

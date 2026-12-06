@@ -4,11 +4,14 @@ import {
   saveCustomMetricsToSupabase,
   saveTestToSupabase,
   sortTestsByDate,
-  resolveOperatedLimb
+  resolveOperatedLimb,
+  normalizeTestTypeCode,
+  calculateLimbLsi
 } from './testUtils';
 
 const VALD_PROFILE_MAP_KEY = 'acl_vald_profile_map_v1';
 const VALD_CALC_MODE_KEY = 'acl_vald_calc_mode_v1';
+const VALD_TEAM_DEFAULTS_KEY = 'acl_vald_team_defaults_v1';
 
 export const VALD_CATEGORY_META = {
   CMJ_BILATERALE: { label: 'CMJ Bipodalico', module: 'CMJ_BILATERAL', customKey: 'CMJ_BILATERALE' },
@@ -324,6 +327,72 @@ function getFieldDecimals(fieldKey) {
   return 1;
 }
 
+function readAllTeamDefaultsMap() {
+  try {
+    const raw = localStorage.getItem(VALD_TEAM_DEFAULTS_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+export function getTeamDefaultValdMetrics(testType = null) {
+  const map = readAllTeamDefaultsMap();
+  if (!testType) return map;
+  const normKey = normalizeTestTypeCode(testType);
+  return Array.isArray(map[normKey]) ? map[normKey] : [];
+}
+
+export function isTeamDefaultValdMetric(testType, metricName) {
+  const target = String(metricName || '').trim().toLowerCase();
+  if (!target) return false;
+  return getTeamDefaultValdMetrics(testType).some((n) => String(n).trim().toLowerCase() === target);
+}
+
+export function toggleTeamDefaultValdMetric(testType, metricName, unit = '') {
+  const normKey = normalizeTestTypeCode(testType);
+  const cleanName = String(metricName || '').trim();
+  if (!normKey || !cleanName) return { isDefault: false, list: [] };
+  const map = readAllTeamDefaultsMap();
+  const prev = Array.isArray(map[normKey]) ? [...map[normKey]] : [];
+  const lower = cleanName.toLowerCase();
+  const existsIdx = prev.findIndex((n) => String(n).trim().toLowerCase() === lower);
+  let nextList;
+  let isDefault;
+  if (existsIdx >= 0) {
+    nextList = prev.filter((_, idx) => idx !== existsIdx);
+    isDefault = false;
+  } else {
+    nextList = [...prev, cleanName];
+    isDefault = true;
+  }
+  map[normKey] = nextList;
+  try {
+    localStorage.setItem(VALD_TEAM_DEFAULTS_KEY, JSON.stringify(map));
+  } catch (_) {}
+
+  if (isDefault && supabase) {
+    supabase
+      .from('custom_metric_definitions')
+      .upsert(
+        [{ test_type: normKey, metric_name: cleanName, unit: unit ? String(unit).trim() : null }],
+        { onConflict: 'test_type,metric_name' }
+      )
+      .then(() => {})
+      .catch(() => {});
+  }
+  return { isDefault, list: nextList };
+}
+
+function getCustomNumberDecimals(unit = '') {
+  const u = String(unit || '').toLowerCase();
+  if (u.includes('n/s') || u.includes('ms')) return 0;
+  if (u === 's' || u.includes('m/s')) return 2;
+  if (u.includes('n·s') || u.includes('deg') || u.includes('°') || u.includes('cm')) return 1;
+  return 1;
+}
+
 function averageSelectedTrials(trialsList = []) {
   if (!Array.isArray(trialsList) || trialsList.length === 0) {
     return { metrics: {}, customMetricsMap: {} };
@@ -342,13 +411,18 @@ function averageSelectedTrials(trialsList = []) {
     });
     (tr.customMetricsList || []).forEach((cm) => {
       if (!cm?.testType || !cm?.metric_name) return;
-      const ck = `${cm.testType}::${cm.metric_name}`;
+      const ck = `${cm.testType}::${String(cm.metric_name).trim().toLowerCase()}`;
       if (!customAcc[ck]) {
         customAcc[ck] = {
           testType: cm.testType,
           metric_name: cm.metric_name,
+          vald_code: cm.vald_code || '',
           unit: cm.unit || '',
           is_bilateral_lr: Boolean(cm.is_bilateral_lr),
+          is_hidden: cm.is_hidden === undefined ? false : Boolean(cm.is_hidden),
+          is_vald: Boolean(cm.is_vald),
+          valSum: 0,
+          valCount: 0,
           sxSum: 0,
           sxCount: 0,
           dxSum: 0,
@@ -356,6 +430,13 @@ function averageSelectedTrials(trialsList = []) {
         };
       }
       const bucket = customAcc[ck];
+      if (!cm.is_hidden) bucket.is_hidden = false;
+      if (cm.is_bilateral_lr) bucket.is_bilateral_lr = true;
+      const scN = Number(cm.metric_value);
+      if (cm.metric_value !== null && cm.metric_value !== undefined && Number.isFinite(scN)) {
+        bucket.valSum += scN;
+        bucket.valCount += 1;
+      }
       const sxN = Number(cm.metric_value_sx);
       if (cm.metric_value_sx !== null && cm.metric_value_sx !== undefined && Number.isFinite(sxN)) {
         bucket.sxSum += sxN;
@@ -376,15 +457,21 @@ function averageSelectedTrials(trialsList = []) {
 
   const customMetricsMap = {};
   Object.values(customAcc).forEach((b) => {
-    if (b.sxCount === 0 && b.dxCount === 0) return;
+    if (b.sxCount === 0 && b.dxCount === 0 && b.valCount === 0) return;
     if (!customMetricsMap[b.testType]) customMetricsMap[b.testType] = [];
-    const dec = String(b.unit || '').toLowerCase().includes('n·s') ? 1 : 0;
+    const dec = getCustomNumberDecimals(b.unit);
+    const hasBi = Boolean(b.is_bilateral_lr || b.sxCount > 0 || b.dxCount > 0);
     customMetricsMap[b.testType].push({
       metric_name: b.metric_name,
+      vald_code: b.vald_code || '',
       unit: b.unit,
-      is_bilateral_lr: true,
+      is_bilateral_lr: hasBi,
+      metric_value: !hasBi && b.valCount > 0 ? roundVal(b.valSum / b.valCount, dec) : null,
       metric_value_sx: b.sxCount > 0 ? roundVal(b.sxSum / b.sxCount, dec) : null,
-      metric_value_dx: b.dxCount > 0 ? roundVal(b.dxSum / b.dxCount, dec) : null
+      metric_value_dx: b.dxCount > 0 ? roundVal(b.dxSum / b.dxCount, dec) : null,
+      is_hidden: b.is_hidden,
+      is_visible: !b.is_hidden,
+      is_vald: b.is_vald
     });
   });
 
@@ -395,13 +482,44 @@ function mergeCustomArrays(targetMap, incomingList = []) {
   incomingList.forEach((cm) => {
     if (!cm?.testType || !cm?.metric_name) return;
     if (!targetMap[cm.testType]) targetMap[cm.testType] = [];
-    targetMap[cm.testType].push({
-      metric_name: cm.metric_name,
-      unit: cm.unit || '',
-      is_bilateral_lr: Boolean(cm.is_bilateral_lr),
-      metric_value_sx: cm.metric_value_sx ?? null,
-      metric_value_dx: cm.metric_value_dx ?? null
-    });
+    const lowerName = String(cm.metric_name).trim().toLowerCase();
+    const existing = targetMap[cm.testType].find(
+      (item) => String(item.metric_name || '').trim().toLowerCase() === lowerName
+    );
+    const hiddenFlag = Boolean(cm.is_hidden);
+    if (existing) {
+      if (cm.metric_value !== null && cm.metric_value !== undefined) {
+        existing.metric_value = cm.metric_value;
+      }
+      if (cm.metric_value_sx !== null && cm.metric_value_sx !== undefined) {
+        existing.metric_value_sx = cm.metric_value_sx;
+      }
+      if (cm.metric_value_dx !== null && cm.metric_value_dx !== undefined) {
+        existing.metric_value_dx = cm.metric_value_dx;
+      }
+      if (cm.is_bilateral_lr || cm.metric_value_sx !== null || cm.metric_value_dx !== null) {
+        existing.is_bilateral_lr = true;
+      }
+      if (!hiddenFlag) {
+        existing.is_hidden = false;
+        existing.is_visible = true;
+      }
+      if (cm.is_vald) existing.is_vald = true;
+      if (cm.vald_code && !existing.vald_code) existing.vald_code = cm.vald_code;
+    } else {
+      targetMap[cm.testType].push({
+        metric_name: cm.metric_name,
+        vald_code: cm.vald_code || '',
+        unit: cm.unit || '',
+        is_bilateral_lr: Boolean(cm.is_bilateral_lr || cm.metric_value_sx !== null || cm.metric_value_dx !== null),
+        metric_value: cm.metric_value ?? null,
+        metric_value_sx: cm.metric_value_sx ?? null,
+        metric_value_dx: cm.metric_value_dx ?? null,
+        is_hidden: hiddenFlag,
+        is_visible: !hiddenFlag,
+        is_vald: Boolean(cm.is_vald)
+      });
+    }
   });
 }
 
@@ -459,7 +577,10 @@ export function computeAggregatedMetricsFromTrials(
         const avg = averageSelectedTrials(chosen);
         Object.assign(combinedMetrics, avg.metrics);
         Object.entries(avg.customMetricsMap).forEach(([k, arr]) => {
-          combinedCustom[k] = arr;
+          mergeCustomArrays(
+            combinedCustom,
+            (arr || []).map((item) => ({ ...item, testType: k }))
+          );
         });
       }
     };
@@ -518,7 +639,218 @@ export function computeAggregatedMetricsFromTrials(
   };
 }
 
-export function applyValdGroupToSession(sessionObj, groupObj, patientId, operatedLimb = 'DX') {
+export function collectAthleteValdVisibilityMap(testsList = [], testType = null) {
+  const visMap = new Map();
+  if (!Array.isArray(testsList) || !testType) return visMap;
+  const targetType = normalizeTestTypeCode(testType);
+  testsList.forEach((sess) => {
+    const cmMap = sess?.custom_metrics;
+    if (!cmMap || typeof cmMap !== 'object') return;
+    Object.entries(cmMap).forEach(([k, arr]) => {
+      if (normalizeTestTypeCode(k) !== targetType || !Array.isArray(arr)) return;
+      arr.forEach((item) => {
+        if (!item?.metric_name) return;
+        const lower = String(item.metric_name).trim().toLowerCase();
+        const isVis = !Boolean(item.is_hidden);
+        if (isVis || !visMap.has(lower)) {
+          visMap.set(lower, isVis);
+        }
+      });
+    });
+  });
+  return visMap;
+}
+
+const TEST_TYPE_DISPLAY_LABELS = {
+  CMJ_BILATERALE: 'CMJ Bipodalico',
+  CMJ_MONOPODALICO: 'Single Leg CMJ',
+  RSI_DROP_JUMP: 'Drop Jump Bipodalico',
+  SL_DROP_JUMP: 'SL Drop Jump',
+  ISO_PUSH_LEG_EXT: 'Iso Quad Strength Test 60°',
+  ISO_PUSH_LEG_CURL: 'Hamstring Prone 90°'
+};
+
+export function collectValdMetricCatalogForTestType(testsList = [], testTypes = [], operatedLimb = 'DX') {
+  const arrTypes = (Array.isArray(testTypes) ? testTypes : [testTypes])
+    .map((t) => normalizeTestTypeCode(t))
+    .filter(Boolean);
+  if (arrTypes.length === 0 || !Array.isArray(testsList)) return [];
+  const targetSet = new Set(arrTypes);
+  const teamDefaultsByType = {};
+  arrTypes.forEach((tt) => {
+    teamDefaultsByType[tt] = new Set(
+      getTeamDefaultValdMetrics(tt).map((n) => String(n).trim().toLowerCase())
+    );
+  });
+
+  const sorted = sortTestsByDate(testsList);
+  const catalogMap = new Map();
+
+  sorted.forEach((sess) => {
+    const cmMap = sess?.custom_metrics;
+    if (!cmMap || typeof cmMap !== 'object') return;
+    const sessOp = resolveOperatedLimb(sess, operatedLimb);
+    const sessDate = sess.date || (sess.data_valutazione ? String(sess.data_valutazione).slice(0, 10) : '');
+
+    Object.entries(cmMap).forEach(([rawKey, items]) => {
+      const normType = normalizeTestTypeCode(rawKey);
+      if (!targetSet.has(normType) || !Array.isArray(items)) return;
+
+      items.forEach((item) => {
+        if (!item?.metric_name) return;
+        const cleanName = String(item.metric_name).trim();
+        if (!cleanName) return;
+        const lower = cleanName.toLowerCase();
+        const mapKey = `${normType}::${lower}`;
+
+        const sxVal = item.metric_value_sx !== null && item.metric_value_sx !== undefined ? Number(item.metric_value_sx) : null;
+        const dxVal = item.metric_value_dx !== null && item.metric_value_dx !== undefined ? Number(item.metric_value_dx) : null;
+        const scVal = item.metric_value !== null && item.metric_value !== undefined ? Number(item.metric_value) : null;
+        const hasBi = Boolean(item.is_bilateral_lr || (sxVal !== null && Number.isFinite(sxVal)) || (dxVal !== null && Number.isFinite(dxVal)));
+        const lsi = hasBi && sxVal !== null && dxVal !== null ? calculateLimbLsi(sxVal, dxVal, sessOp) : null;
+        const isVis = !Boolean(item.is_hidden);
+
+        const prev = catalogMap.get(mapKey);
+        if (!prev) {
+          catalogMap.set(mapKey, {
+            id: mapKey,
+            testType: normType,
+            testLabel: TEST_TYPE_DISPLAY_LABELS[normType] || normType,
+            metricName: cleanName,
+            unit: item.unit ? String(item.unit).trim() : '',
+            valdCode: item.vald_code ? String(item.vald_code).trim() : '',
+            isBilateralLR: hasBi,
+            isVisible: isVis,
+            isTeamDefault: Boolean(teamDefaultsByType[normType]?.has(lower)),
+            isVald: Boolean(item.is_vald || item.vald_code || (sess.vald_trial_groups && Object.keys(sess.vald_trial_groups).length > 0)),
+            sessionsCount: 1,
+            latestValue: !hasBi && scVal !== null && Number.isFinite(scVal) ? scVal : null,
+            latestSx: hasBi && sxVal !== null && Number.isFinite(sxVal) ? sxVal : null,
+            latestDx: hasBi && dxVal !== null && Number.isFinite(dxVal) ? dxVal : null,
+            latestLsi: lsi,
+            latestDate: sessDate
+          });
+        } else {
+          prev.sessionsCount += 1;
+          if (isVis) prev.isVisible = true;
+          if (hasBi) prev.isBilateralLR = true;
+          if (item.unit && !prev.unit) prev.unit = String(item.unit).trim();
+          if (item.vald_code && !prev.valdCode) prev.valdCode = String(item.vald_code).trim();
+          if (hasBi && (sxVal !== null || dxVal !== null)) {
+            if (sxVal !== null && Number.isFinite(sxVal)) prev.latestSx = sxVal;
+            if (dxVal !== null && Number.isFinite(dxVal)) prev.latestDx = dxVal;
+            if (lsi !== null) prev.latestLsi = lsi;
+          } else if (!hasBi && scVal !== null && Number.isFinite(scVal)) {
+            prev.latestValue = scVal;
+          }
+          if (sessDate) prev.latestDate = sessDate;
+        }
+      });
+    });
+  });
+
+  return Array.from(catalogMap.values()).sort((a, b) => {
+    if (a.isVisible !== b.isVisible) return a.isVisible ? -1 : 1;
+    return a.metricName.localeCompare(b.metricName, 'it', { sensitivity: 'base' });
+  });
+}
+
+export async function setAthleteValdMetricVisibility(
+  patient,
+  testsList,
+  testType,
+  metricName,
+  makeVisible
+) {
+  if (!Array.isArray(testsList) || !testType || !metricName) return testsList || [];
+  const normType = normalizeTestTypeCode(testType);
+  const targetLower = String(metricName).trim().toLowerCase();
+  const visibleFlag = Boolean(makeVisible);
+  const touched = [];
+
+  const updated = testsList.map((sess) => {
+    let changed = false;
+    let nextCustomMap = sess?.custom_metrics;
+
+    if (nextCustomMap && typeof nextCustomMap === 'object') {
+      const copyMap = { ...nextCustomMap };
+      Object.entries(copyMap).forEach(([k, list]) => {
+        if (normalizeTestTypeCode(k) !== normType || !Array.isArray(list)) return;
+        const nextList = list.map((item) => {
+          if (String(item?.metric_name || '').trim().toLowerCase() !== targetLower) return item;
+          if (Boolean(item.is_hidden) !== !visibleFlag) {
+            changed = true;
+          }
+          return {
+            ...item,
+            is_hidden: !visibleFlag,
+            is_visible: visibleFlag
+          };
+        });
+        copyMap[k] = nextList;
+      });
+      if (changed) nextCustomMap = copyMap;
+    }
+
+    let nextGroups = sess?.vald_trial_groups;
+    if (nextGroups && typeof nextGroups === 'object') {
+      let groupsChanged = false;
+      const copyGroups = { ...nextGroups };
+      Object.entries(copyGroups).forEach(([catKey, grp]) => {
+        if (VALD_CATEGORY_META[catKey]?.customKey !== normType || !Array.isArray(grp?.trials)) return;
+        const nextTrials = grp.trials.map((tr) => {
+          if (!Array.isArray(tr?.customMetricsList)) return tr;
+          let trChanged = false;
+          const nextCmList = tr.customMetricsList.map((cm) => {
+            if (String(cm?.metric_name || '').trim().toLowerCase() !== targetLower) return cm;
+            if (Boolean(cm.is_hidden) !== !visibleFlag) trChanged = true;
+            return { ...cm, is_hidden: !visibleFlag, is_visible: visibleFlag };
+          });
+          if (!trChanged) return tr;
+          groupsChanged = true;
+          return { ...tr, customMetricsList: nextCmList };
+        });
+        if (groupsChanged) {
+          copyGroups[catKey] = { ...grp, trials: nextTrials };
+        }
+      });
+      if (groupsChanged) {
+        nextGroups = copyGroups;
+        changed = true;
+      }
+    }
+
+    if (!changed) return sess;
+
+    const rebuilt = createTestObject(
+      {
+        ...sess,
+        custom_metrics: nextCustomMap,
+        vald_trial_groups: nextGroups
+      },
+      patient?.id || sess.patient_id,
+      sess.num || 1
+    );
+    touched.push(rebuilt);
+    return rebuilt;
+  });
+
+  const sorted = sortTestsByDate(updated);
+  if (patient?.id && touched.length > 0) {
+    for (const s of touched) {
+      persistSingleValdSession(patient.id, s).catch(() => {});
+    }
+  }
+  return sorted;
+}
+
+export function applyValdGroupToSession(
+  sessionObj,
+  groupObj,
+  patientId,
+  operatedLimb = 'DX',
+  athleteVisibilityMap = null
+) {
   if (!sessionObj || !groupObj || !groupObj.category) return sessionObj;
   const cat = groupObj.category;
   const mode = groupObj.aggregationMode || 'best';
@@ -544,12 +876,42 @@ export function applyValdGroupToSession(sessionObj, groupObj, patientId, operate
       })
     );
     const existingList = Array.isArray(nextCustomMap[customKey]) ? nextCustomMap[customKey] : [];
+    const existingByName = new Map();
+    existingList.forEach((item) => {
+      if (item?.metric_name) {
+        existingByName.set(String(item.metric_name).trim().toLowerCase(), item);
+      }
+    });
+    const teamDefaultsSet = new Set(
+      getTeamDefaultValdMetrics(customKey).map((n) => String(n).trim().toLowerCase())
+    );
+
     const manualOnly = existingList.filter(
       (item) => !importedMetricNames.has(String(item?.metric_name || '').trim().toLowerCase())
     );
-    const computedList = Array.isArray(computed.customMetricsMap[customKey])
-      ? computed.customMetricsMap[customKey]
-      : [];
+    const computedList = (
+      Array.isArray(computed.customMetricsMap[customKey])
+        ? computed.customMetricsMap[customKey]
+        : []
+    ).map((cm) => {
+      const lower = String(cm.metric_name || '').trim().toLowerCase();
+      const prev = existingByName.get(lower);
+      let isVisible;
+      if (athleteVisibilityMap instanceof Map && athleteVisibilityMap.has(lower)) {
+        isVisible = Boolean(athleteVisibilityMap.get(lower));
+      } else if (prev !== undefined && prev.is_hidden !== undefined) {
+        isVisible = !Boolean(prev.is_hidden);
+      } else if (teamDefaultsSet.has(lower)) {
+        isVisible = true;
+      } else {
+        isVisible = !Boolean(cm.is_hidden);
+      }
+      return {
+        ...cm,
+        is_hidden: !isVisible,
+        is_visible: isVisible
+      };
+    });
     nextCustomMap[customKey] = [...manualOnly, ...computedList];
   }
 
@@ -751,11 +1113,17 @@ export async function syncValdTestsForPatient({ patient, valdProfileId, calcMode
         trials: mergedTrials
       };
 
+      const customKeyForCat = VALD_CATEGORY_META[category]?.customKey;
+      const athleteVisMap = customKeyForCat
+        ? collectAthleteValdVisibilityMap(workingTests, customKeyForCat)
+        : null;
+
       const updatedSess = applyValdGroupToSession(
         targetSess,
         nextGroup,
         patient.id,
-        operatedLimb
+        operatedLimb,
+        athleteVisMap
       );
       workingTests[sameDateIdx] = updatedSess;
       touchedSessionsMap.set(String(updatedSess.id), updatedSess);
@@ -778,11 +1146,16 @@ export async function syncValdTestsForPatient({ patient, valdProfileId, calcMode
         manualStrategy: 'best',
         trials: freshTrials.map((tr, i) => ({ ...tr, trialNumber: i + 1 }))
       };
+      const customKeyForCat = VALD_CATEGORY_META[category]?.customKey;
+      const athleteVisMap = customKeyForCat
+        ? collectAthleteValdVisibilityMap(workingTests, customKeyForCat)
+        : null;
       const updatedSess = applyValdGroupToSession(
         baseSess,
         nextGroup,
         patient.id,
-        operatedLimb
+        operatedLimb,
+        athleteVisMap
       );
       workingTests.push(updatedSess);
       touchedSessionsMap.set(String(updatedSess.id), updatedSess);

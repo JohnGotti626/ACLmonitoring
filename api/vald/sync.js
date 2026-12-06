@@ -28,6 +28,24 @@ function extractList(payload, keys = ['tests', 'items', 'data', 'results', 'tria
   return [];
 }
 
+const CATEGORY_CUSTOM_KEY = {
+  CMJ_BILATERALE: 'CMJ_BILATERALE',
+  SL_CMJ: 'CMJ_MONOPODALICO',
+  DJ_BILATERALE: 'RSI_DROP_JUMP',
+  SL_DJ: 'SL_DROP_JUMP',
+  ISO_QUAD: 'ISO_PUSH_LEG_EXT',
+  ISO_CURL: 'ISO_PUSH_LEG_CURL'
+};
+
+function scaleValdValue(val, defObj) {
+  if (val === null || val === undefined || !Number.isFinite(val)) return null;
+  const scale = Number(defObj?.resultUnitScaleFactor);
+  const scaled = Number.isFinite(scale) && scale > 0 && scale !== 1 ? val * scale : val;
+  if (Math.abs(scaled) >= 100) return round(scaled, 1);
+  if (Math.abs(scaled) >= 10) return round(scaled, 2);
+  return round(scaled, 3);
+}
+
 function normalizeUnitValue(val, defObj, targetUnit) {
   if (val === null || val === undefined || !Number.isFinite(val)) return null;
   const unitName = String(
@@ -138,14 +156,18 @@ function extractSingleForceDecksTrial(trial, idx, testObj, resultDefsMap, bodyMa
     )
       .toUpperCase()
       .trim();
-    const name = String(def.resultName || r.resultName || code).toLowerCase();
+    const displayName = String(
+      def.resultName || r.resultName || def.resultIdString || r.resultIdString || r.resultId || code
+    ).trim();
+    const name = displayName.toLowerCase();
+    const unitName = String(def.resultUnitName || def.unitName || r.unit || '').trim();
     const rawVal = numOrNull(r.value);
-    if (rawVal === null) return;
+    if (rawVal === null || !displayName) return;
 
     const limb = normalizeLimbName(r.limb || (trialLimb !== 'TRIAL' ? trialLimb : 'Trial'));
     const key = `${code}::${name}`;
     if (!entriesMap[key]) {
-      entriesMap[key] = { code, name, def, values: {} };
+      entriesMap[key] = { code, displayName, name, unitName, def, values: {} };
     }
     if (trialLimb !== 'TRIAL' && limb === 'TRIAL') {
       entriesMap[key].values[trialLimb] = rawVal;
@@ -155,6 +177,7 @@ function extractSingleForceDecksTrial(trial, idx, testObj, resultDefsMap, bodyMa
   });
 
   const entries = Object.values(entriesMap);
+  const coreCustomEntries = new Set();
   const findMetric = (predicates, excludePredicates = []) => {
     for (const p of predicates) {
       const found = entries.find((e) => {
@@ -253,33 +276,51 @@ function extractSingleForceDecksTrial(trial, idx, testObj, resultDefsMap, bodyMa
     if (eccImpPair.dx !== null) metrics.ecc_braking_dx = round(eccImpPair.dx, 1);
 
     if (eccRfdPair.sx !== null || eccRfdPair.dx !== null) {
+      if (eccRfdEntry) coreCustomEntries.add(eccRfdEntry);
       customMetricsList.push({
         testType: 'CMJ_BILATERALE',
         metric_name: 'Eccentric Braking RFD',
+        vald_code: eccRfdEntry?.code || '',
         unit: 'N/s',
         is_bilateral_lr: true,
+        metric_value: null,
         metric_value_sx: round(eccRfdPair.sx, 0),
-        metric_value_dx: round(eccRfdPair.dx, 0)
+        metric_value_dx: round(eccRfdPair.dx, 0),
+        is_hidden: false,
+        is_visible: true,
+        is_vald: true
       });
     }
     if (fzvPair.sx !== null || fzvPair.dx !== null) {
+      if (forceZeroVelEntry) coreCustomEntries.add(forceZeroVelEntry);
       customMetricsList.push({
         testType: 'CMJ_BILATERALE',
         metric_name: 'Force at Zero Velocity',
+        vald_code: forceZeroVelEntry?.code || '',
         unit: 'N',
         is_bilateral_lr: true,
+        metric_value: null,
         metric_value_sx: round(fzvPair.sx, 0),
-        metric_value_dx: round(fzvPair.dx, 0)
+        metric_value_dx: round(fzvPair.dx, 0),
+        is_hidden: false,
+        is_visible: true,
+        is_vald: true
       });
     }
     if (eccImpPair.sx !== null || eccImpPair.dx !== null) {
+      if (eccImpEntry) coreCustomEntries.add(eccImpEntry);
       customMetricsList.push({
         testType: 'CMJ_BILATERALE',
         metric_name: 'Eccentric Impulse',
+        vald_code: eccImpEntry?.code || '',
         unit: 'N·s',
         is_bilateral_lr: true,
+        metric_value: null,
         metric_value_sx: round(eccImpPair.sx, 1),
-        metric_value_dx: round(eccImpPair.dx, 1)
+        metric_value_dx: round(eccImpPair.dx, 1),
+        is_hidden: false,
+        is_visible: true,
+        is_vald: true
       });
     }
 
@@ -361,13 +402,19 @@ function extractSingleForceDecksTrial(trial, idx, testObj, resultDefsMap, bodyMa
     if (ct !== null) metrics.dj_contact_time = ct;
     if (jh !== null) metrics.dj_jump_height = jh;
     if (eccPair.sx !== null || eccPair.dx !== null) {
+      if (eccImpEntry) coreCustomEntries.add(eccImpEntry);
       customMetricsList.push({
         testType: 'RSI_DROP_JUMP',
         metric_name: 'Eccentric Impulse',
+        vald_code: eccImpEntry?.code || '',
         unit: 'N·s',
         is_bilateral_lr: true,
+        metric_value: null,
         metric_value_sx: round(eccPair.sx, 1),
-        metric_value_dx: round(eccPair.dx, 1)
+        metric_value_dx: round(eccPair.dx, 1),
+        is_hidden: false,
+        is_visible: true,
+        is_vald: true
       });
     }
 
@@ -418,6 +465,46 @@ function extractSingleForceDecksTrial(trial, idx, testObj, resultDefsMap, bodyMa
         : round(Math.max(peakForcePair.sx || 0, peakForcePair.dx || 0) || null, 1);
   }
 
+  // Archiviazione integrale silenziosa di TUTTE le metriche ForceDecks con nomi e unità ufficiali VALD
+  const customCategoryKey = CATEGORY_CUSTOM_KEY[category] || 'CMJ_BILATERALE';
+  const seenCustomNames = new Set(
+    customMetricsList.map((cm) => `${cm.testType}::${String(cm.metric_name || '').toLowerCase()}`)
+  );
+  entries.forEach((entry) => {
+    if (coreCustomEntries.has(entry)) return;
+    const metricName = entry.displayName;
+    if (!metricName) return;
+    const dedupeKey = `${customCategoryKey}::${metricName.toLowerCase()}`;
+    if (seenCustomNames.has(dedupeKey)) return;
+
+    let sxVal = entry.values.SX !== undefined ? scaleValdValue(entry.values.SX, entry.def) : null;
+    let dxVal = entry.values.DX !== undefined ? scaleValdValue(entry.values.DX, entry.def) : null;
+    const trialVal =
+      entry.values.TRIAL !== undefined ? scaleValdValue(entry.values.TRIAL, entry.def) : null;
+
+    if (sxVal === null && trialLimb === 'SX' && trialVal !== null) sxVal = trialVal;
+    if (dxVal === null && trialLimb === 'DX' && trialVal !== null) dxVal = trialVal;
+
+    const hasBilateral = sxVal !== null || dxVal !== null;
+    const scalarVal = !hasBilateral ? trialVal : null;
+    if (!hasBilateral && scalarVal === null) return;
+
+    seenCustomNames.add(dedupeKey);
+    customMetricsList.push({
+      testType: customCategoryKey,
+      metric_name: metricName,
+      vald_code: entry.code,
+      unit: entry.unitName || '',
+      is_bilateral_lr: hasBilateral,
+      metric_value: hasBilateral ? null : scalarVal,
+      metric_value_sx: sxVal,
+      metric_value_dx: dxVal,
+      is_hidden: true,
+      is_visible: false,
+      is_vald: true
+    });
+  });
+
   if (Object.keys(metrics).length === 0 && customMetricsList.length === 0) return null;
 
   return {
@@ -436,6 +523,73 @@ function extractSingleForceDecksTrial(trial, idx, testObj, resultDefsMap, bodyMa
     metrics,
     customMetricsList
   };
+}
+
+const DYNAMO_EXTRA_FIELDS = [
+  { keys: ['avgForce', 'averageForce', 'meanForce'], name: 'Avg Force', unit: 'N', dec: 1 },
+  { keys: ['impulse', 'maxImpulse'], name: 'Impulse', unit: 'N·s', dec: 1 },
+  { keys: ['rateOfForceDevelopment', 'maxRateOfForceDevelopment', 'peakRfd', 'rfd'], name: 'Rate of Force Development', unit: 'N/s', dec: 0 },
+  { keys: ['avgRateOfForceDevelopment'], name: 'Avg RFD', unit: 'N/s', dec: 0 },
+  { keys: ['timeToPeakForce', 'timeToMaxForce'], name: 'Time to Peak Force', unit: 's', dec: 2 },
+  { keys: ['rangeOfMotion', 'maxRangeOfMotion'], name: 'Range of Motion', unit: '°', dec: 1 },
+  { keys: ['maxTorque', 'torque'], name: 'Max Torque', unit: 'N·m', dec: 1 },
+  { keys: ['avgTorque'], name: 'Avg Torque', unit: 'N·m', dec: 1 },
+  { keys: ['durationSeconds', 'duration'], name: 'Duration', unit: 's', dec: 2 }
+];
+
+function extractDynamoCustomMetrics(item, side, customKey) {
+  const out = [];
+  const seen = new Set();
+  DYNAMO_EXTRA_FIELDS.forEach((spec) => {
+    let foundVal = null;
+    for (const k of spec.keys) {
+      const candidate = numOrNull(item?.[k]);
+      if (candidate !== null) {
+        foundVal = round(candidate, spec.dec);
+        break;
+      }
+    }
+    if (foundVal === null) return;
+    seen.add(spec.name.toLowerCase());
+    out.push({
+      testType: customKey,
+      metric_name: spec.name,
+      vald_code: `DYNAMO_${spec.keys[0].toUpperCase()}`,
+      unit: spec.unit,
+      is_bilateral_lr: true,
+      metric_value: null,
+      metric_value_sx: side === 'SX' ? foundVal : null,
+      metric_value_dx: side === 'DX' ? foundVal : null,
+      is_hidden: true,
+      is_visible: false,
+      is_vald: true
+    });
+  });
+  const nested = Array.isArray(item?.results)
+    ? item.results
+    : Array.isArray(item?.metrics)
+    ? item.metrics
+    : [];
+  nested.forEach((m) => {
+    const mName = String(m?.resultName || m?.metricName || m?.name || '').trim();
+    const mVal = numOrNull(m?.value);
+    if (!mName || mVal === null || seen.has(mName.toLowerCase())) return;
+    seen.add(mName.toLowerCase());
+    out.push({
+      testType: customKey,
+      metric_name: mName,
+      vald_code: String(m?.resultIdString || m?.code || mName).toUpperCase().trim(),
+      unit: String(m?.unit || m?.unitName || '').trim(),
+      is_bilateral_lr: true,
+      metric_value: null,
+      metric_value_sx: side === 'SX' ? round(mVal, 2) : null,
+      metric_value_dx: side === 'DX' ? round(mVal, 2) : null,
+      is_hidden: true,
+      is_visible: false,
+      is_vald: true
+    });
+  });
+  return out;
 }
 
 function extractDynamoTrials(testObj) {
@@ -468,6 +622,8 @@ function extractDynamoTrials(testObj) {
   const out = [];
   const reps = Array.isArray(testObj.repetitions) ? testObj.repetitions : [];
 
+  const customKey = CATEGORY_CUSTOM_KEY[category] || (isHamstring ? 'ISO_PUSH_LEG_CURL' : 'ISO_PUSH_LEG_EXT');
+
   if (reps.length > 0) {
     reps.forEach((rep, idx) => {
       const side = normalizeLimbName(rep.laterality || rep.limb || rep.side);
@@ -495,7 +651,7 @@ function extractDynamoTrials(testObj) {
         keyMetricUnit: 'N',
         keyMetricValue: round(val, 1),
         metrics,
-        customMetricsList: []
+        customMetricsList: extractDynamoCustomMetrics(rep, side, customKey)
       });
     });
     return out;
@@ -530,10 +686,45 @@ function extractDynamoTrials(testObj) {
       keyMetricUnit: 'N',
       keyMetricValue: round(val, 1),
       metrics,
-      customMetricsList: []
+      customMetricsList: extractDynamoCustomMetrics(s, side, customKey)
     });
   });
   return out;
+}
+
+function mergeFallbackCustomList(customMap, list = []) {
+  list.forEach((cm) => {
+    if (!cm?.testType || !cm?.metric_name) return;
+    if (!customMap[cm.testType]) customMap[cm.testType] = [];
+    const existing = customMap[cm.testType].find(
+      (item) => item.metric_name.toLowerCase() === cm.metric_name.toLowerCase()
+    );
+    if (existing) {
+      if (cm.metric_value_sx !== null && cm.metric_value_sx !== undefined) {
+        existing.metric_value_sx = cm.metric_value_sx;
+      }
+      if (cm.metric_value_dx !== null && cm.metric_value_dx !== undefined) {
+        existing.metric_value_dx = cm.metric_value_dx;
+      }
+      if (cm.metric_value !== null && cm.metric_value !== undefined) {
+        existing.metric_value = cm.metric_value;
+      }
+      if (cm.is_bilateral_lr) existing.is_bilateral_lr = true;
+    } else {
+      customMap[cm.testType].push({
+        metric_name: cm.metric_name,
+        vald_code: cm.vald_code || '',
+        unit: cm.unit || '',
+        is_bilateral_lr: Boolean(cm.is_bilateral_lr),
+        metric_value: cm.metric_value ?? null,
+        metric_value_sx: cm.metric_value_sx ?? null,
+        metric_value_dx: cm.metric_value_dx ?? null,
+        is_hidden: cm.is_hidden !== false && cm.is_visible !== true ? Boolean(cm.is_hidden) : false,
+        is_visible: !(cm.is_hidden !== false && cm.is_visible !== true ? Boolean(cm.is_hidden) : false),
+        is_vald: true
+      });
+    }
+  });
 }
 
 function buildBestFallbackRecordFromTrials(groupTrials) {
@@ -552,23 +743,23 @@ function buildBestFallbackRecordFromTrials(groupTrials) {
     const sxBest = pickBestTrial(groupTrials.filter((t) => t.trialLimb === 'SX'));
     const dxBest = pickBestTrial(groupTrials.filter((t) => t.trialLimb === 'DX'));
     const bothBest = pickBestTrial(groupTrials.filter((t) => t.trialLimb === 'TRIAL'));
-    if (bothBest) Object.assign(metrics, bothBest.metrics);
-    if (sxBest) Object.assign(metrics, sxBest.metrics);
-    if (dxBest) Object.assign(metrics, dxBest.metrics);
+    if (bothBest) {
+      Object.assign(metrics, bothBest.metrics);
+      mergeFallbackCustomList(customMap, bothBest.customMetricsList || []);
+    }
+    if (sxBest) {
+      Object.assign(metrics, sxBest.metrics);
+      mergeFallbackCustomList(customMap, sxBest.customMetricsList || []);
+    }
+    if (dxBest) {
+      Object.assign(metrics, dxBest.metrics);
+      mergeFallbackCustomList(customMap, dxBest.customMetricsList || []);
+    }
   } else {
     const best = pickBestTrial(groupTrials);
     if (best) {
       Object.assign(metrics, best.metrics);
-      (best.customMetricsList || []).forEach((cm) => {
-        if (!customMap[cm.testType]) customMap[cm.testType] = [];
-        customMap[cm.testType].push({
-          metric_name: cm.metric_name,
-          unit: cm.unit,
-          is_bilateral_lr: cm.is_bilateral_lr,
-          metric_value_sx: cm.metric_value_sx,
-          metric_value_dx: cm.metric_value_dx
-        });
-      });
+      mergeFallbackCustomList(customMap, best.customMetricsList || []);
     }
   }
 

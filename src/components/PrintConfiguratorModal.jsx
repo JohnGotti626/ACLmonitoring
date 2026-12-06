@@ -32,6 +32,7 @@ import {
 import LogoN from './LogoN';
 import ModalLibreriaScientifica, { DEFAULT_BIBLIO_SOURCES } from './ModalLibreriaScientifica';
 import ValdTrialsModal from './ValdTrialsModal';
+import ValdMetricsCatalogModal from './ValdMetricsCatalogModal';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import {
   createTestObject,
@@ -46,7 +47,8 @@ import {
   persistSingleValdSession,
   recalculateAllPatientValdSessions,
   resolvePatientValdProfileId,
-  syncValdTestsForPatient
+  syncValdTestsForPatient,
+  collectValdMetricCatalogForTestType
 } from '../utils/valdSync';
 
 // ============================================================================
@@ -2800,6 +2802,7 @@ function ValdMetricCard({
   onToggleColSpan,
   onInsertNoteAfter,
   onRemoveCard,
+  onOpenValdCatalog,
   onDragStart,
   onDragOver,
   onDrop
@@ -2811,6 +2814,15 @@ function ValdMetricCard({
     [activeTestType, tests]
   );
   const opSide = operatedSide === 'SX' ? 'SX' : 'DX';
+  const valdCatalogCount = useMemo(
+    () =>
+      collectValdMetricCatalogForTestType(
+        tests,
+        REPORT_CATEGORY_CUSTOM_KEYS[activeTestType] || [],
+        opSide
+      ).length,
+    [tests, activeTestType, opSide]
+  );
 
   const activeParams = useMemo(
     () =>
@@ -3080,6 +3092,17 @@ function ValdMetricCard({
             className="px-1 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-mono text-[7px] font-bold cursor-pointer"
           >
             {card.colSpan === 2 ? '2Col' : '1Col'}
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              onOpenValdCatalog && onOpenValdCatalog(activeTestType, activeCategory.label)
+            }
+            title="Cerca e attiva altre metriche VALD Hub archiviate per questo test"
+            className="px-1 py-0.5 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 font-bold text-[7px] flex items-center gap-0.5 cursor-pointer"
+          >
+            <Plus className="w-2.5 h-2.5" />
+            <span>Metriche{valdCatalogCount > 0 ? ` (${valdCatalogCount})` : ''}</span>
           </button>
           <button
             type="button"
@@ -4073,6 +4096,7 @@ function PrintConfiguratorModalInner({
   const [valdSyncToast, setValdSyncToast] = useState('');
   const [valdCalcModeReport, setValdCalcModeReport] = useState(() => getDefaultValdCalcMode());
   const [valdTrialsModalOpen, setValdTrialsModalOpen] = useState(false);
+  const [valdCatalogContext, setValdCatalogContext] = useState(null);
   const autoValdReportSyncRef = useRef('');
 
   // Stato salvataggio report su Supabase & localStorage (draftReport separato dallo store globale)
@@ -6172,6 +6196,9 @@ function PrintConfiguratorModalInner({
                         onToggleColSpan={handleToggleColSpan}
                         onInsertNoteAfter={(idx) => handleAddNoteBlock(idx + 1, 2)}
                         onRemoveCard={handleRemoveBlock}
+                        onOpenValdCatalog={(testType, label) =>
+                          setValdCatalogContext({ testType, label })
+                        }
                         onDragStart={handleDragStart}
                         onDragOver={handleDragOver}
                         onDrop={handleDrop}
@@ -6465,6 +6492,21 @@ function PrintConfiguratorModalInner({
         session={selectedTest}
         patient={activePatientObj}
         onSaveUpdatedSession={handleSaveReportTrialsSession}
+      />
+
+      <ValdMetricsCatalogModal
+        isOpen={Boolean(valdCatalogContext)}
+        onClose={() => setValdCatalogContext(null)}
+        title={`Metriche VALD Hub — ${valdCatalogContext?.label || ''}`}
+        patient={activePatientObj}
+        testsList={supabaseTests}
+        testTypes={REPORT_CATEGORY_CUSTOM_KEYS[valdCatalogContext?.testType] || []}
+        onTestsUpdated={(updatedTests) => {
+          setSupabaseTests(updatedTests);
+          if (typeof onPatientReportSaved === 'function' && activePatientObj?.id) {
+            onPatientReportSaved(activePatientObj.id, { tests: updatedTests });
+          }
+        }}
       />
     </div>
   );

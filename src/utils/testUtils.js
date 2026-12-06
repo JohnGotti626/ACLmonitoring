@@ -757,6 +757,7 @@ export function sanitizeCustomMetricsMap(customMetricsMap) {
       const sxVal = toStrictNullOrNumber(item.metric_value_sx, true);
       const dxVal = toStrictNullOrNumber(item.metric_value_dx, true);
       const isBi = Boolean(item.is_bilateral_lr || sxVal !== null || dxVal !== null);
+      const isHiddenFlag = Boolean(item.is_hidden);
       items.push({
         metric_name: name,
         unit: item.unit ? String(item.unit).trim() : '',
@@ -764,7 +765,10 @@ export function sanitizeCustomMetricsMap(customMetricsMap) {
         metric_value: toStrictNullOrNumber(item.metric_value, true),
         metric_value_sx: sxVal,
         metric_value_dx: dxVal,
-        is_hidden: Boolean(item.is_hidden)
+        is_hidden: isHiddenFlag,
+        is_visible: !isHiddenFlag,
+        ...(item.is_vald ? { is_vald: true } : {}),
+        ...(item.vald_code ? { vald_code: String(item.vald_code).trim() } : {})
       });
     });
     if (items.length > 0) {
@@ -796,7 +800,8 @@ export function mergeCustomMetricsMaps(oldMap, newMap) {
         byName.set(key, {
           ...prev,
           ...incItem,
-          is_hidden: true
+          is_hidden: true,
+          is_visible: false
         });
       } else {
         byName.set(key, {
@@ -815,7 +820,12 @@ export function mergeCustomMetricsMaps(oldMap, newMap) {
             incItem.metric_value_dx !== null && incItem.metric_value_dx !== undefined
               ? incItem.metric_value_dx
               : (prev?.metric_value_dx ?? null),
-          is_hidden: false
+          is_hidden: false,
+          is_visible: true,
+          ...((incItem.is_vald || prev?.is_vald) ? { is_vald: true } : {}),
+          ...((incItem.vald_code || prev?.vald_code)
+            ? { vald_code: incItem.vald_code || prev?.vald_code }
+            : {})
         });
       }
     });
