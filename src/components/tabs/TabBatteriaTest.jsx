@@ -532,6 +532,54 @@ export default function TabBatteriaTest({
   const autoValdSyncRef = React.useRef('');
   const operatedLimb = resolveOperatedLimb(patient, 'DX');
 
+  const stdVisStorageKey = patient?.id ? `acl_std_metric_vis_v1_${patient.id}` : null;
+  const [stdMetricVis, setStdMetricVis] = useState(() => {
+    if (!patient?.id) return {};
+    try {
+      const raw = localStorage.getItem(`acl_std_metric_vis_v1_${patient.id}`);
+      return raw ? JSON.parse(raw) : {};
+    } catch (_) {
+      return {};
+    }
+  });
+
+  React.useEffect(() => {
+    if (!stdVisStorageKey) {
+      setStdMetricVis({});
+      return;
+    }
+    try {
+      const raw = localStorage.getItem(stdVisStorageKey);
+      setStdMetricVis(raw ? JSON.parse(raw) : {});
+    } catch (_) {
+      setStdMetricVis({});
+    }
+  }, [stdVisStorageKey]);
+
+  const isStandardRowVisible = (subTabId, row) => {
+    const override = stdMetricVis?.[subTabId]?.[row.key];
+    if (typeof override === 'boolean') return override;
+    return row.defaultVisible !== false;
+  };
+
+  const handleToggleStandardMetric = (subTabId, metricKey, makeVisible) => {
+    setStdMetricVis((prev) => {
+      const next = {
+        ...prev,
+        [subTabId]: {
+          ...(prev[subTabId] || {}),
+          [metricKey]: Boolean(makeVisible)
+        }
+      };
+      if (stdVisStorageKey) {
+        try {
+          localStorage.setItem(stdVisStorageKey, JSON.stringify(next));
+        } catch (_) {}
+      }
+      return next;
+    });
+  };
+
   const getDefaultModuleForSubTab = (subTab) => {
     switch (subTab) {
       case 'LSI':
@@ -1044,22 +1092,51 @@ export default function TabBatteriaTest({
     return modules.filter((m) => m.isPopulated);
   };
 
-  const getSubTabRows = () => {
+  const hasRowValueInSession = (row, sess) => {
+    if (!row || !sess) return false;
+    if (row.getRawValue) {
+      const rv = row.getRawValue(sess);
+      if (rv !== null && rv !== undefined && !Number.isNaN(Number(rv))) return true;
+    }
+    if (row.getValue) {
+      const dv = row.getValue(sess);
+      if (dv && dv !== 'Non testato' && dv !== 'N/A' && dv !== 'N/D' && dv !== '-') return true;
+    }
+    return false;
+  };
+
+  const buildRowsForSubTab = (subTabId, sessionsPool = displayedSessions, options = {}) => {
+    const {
+      includeHiddenStandard = false,
+      includeHiddenCustom = false,
+      skipCustom = false
+    } = options;
+
     const fmtSingle = (val, unitStr = '') => {
       const n = toStrictNullOrNumber(val, false);
       return n !== null ? `${n}${unitStr ? ` ${unitStr}` : ''}` : 'Non testato';
     };
 
-    const fmtPair = (sxVal, dxVal) => {
-      const sx = toStrictNullOrNumber(sxVal, false);
-      const dx = toStrictNullOrNumber(dxVal, false);
+    const fmtPair = (sxVal, dxVal, allowZero = false) => {
+      const sx = toStrictNullOrNumber(sxVal, allowZero);
+      const dx = toStrictNullOrNumber(dxVal, allowZero);
       if (sx === null && dx === null) return 'Non testato';
       return `${sx ?? 'N/A'} / ${dx ?? 'N/A'}`;
     };
 
+    const buildSymMeta = (sxVal, dxVal, allowZero = false) => {
+      const sx = toStrictNullOrNumber(sxVal, allowZero);
+      const dx = toStrictNullOrNumber(dxVal, allowZero);
+      if (sx === null && dx === null) return null;
+      const lsi = sx !== null && dx !== null ? calcRatioLsi(sx, dx, operatedLimb) : null;
+      const lsiNum = lsi !== null ? parseFloat(lsi) : null;
+      const deficitPct = lsiNum !== null ? parseFloat((lsiNum - 100).toFixed(1)) : null;
+      return { sx, dx, lsiPct: lsi, deficitPct };
+    };
+
     let standardRows = [];
 
-    switch (activeSubTab) {
+    switch (subTabId) {
       case 'LSI':
         standardRows = [
           {
@@ -1205,6 +1282,7 @@ export default function TabBatteriaTest({
             label: 'Altezza Salto',
             unit: 'cm',
             dotColor: 'bg-emerald-600',
+            defaultVisible: true,
             getRawValue: (t) => toStrictNullOrNumber(t?.jumpHeight ?? t?.jump_height_cm ?? t?.altezza_salto),
             getValue: (t) => fmtSingle(t?.jumpHeight ?? t?.jump_height_cm ?? t?.altezza_salto, 'cm')
           },
@@ -1213,6 +1291,7 @@ export default function TabBatteriaTest({
             label: 'RSImod',
             unit: 'm/s',
             dotColor: 'bg-emerald-600',
+            defaultVisible: true,
             getRawValue: (t) => extractMetricFromSingleTest(t, ['rsiCmj', 'rsi_cmj', 'rsi_mod'], false, operatedLimb),
             getValue: (t) => {
               const v = extractMetricFromSingleTest(t, ['rsiCmj', 'rsi_cmj', 'rsi_mod'], false, operatedLimb);
@@ -1224,6 +1303,7 @@ export default function TabBatteriaTest({
             label: 'Peak Power / BM',
             unit: 'W/kg',
             dotColor: 'bg-emerald-600',
+            defaultVisible: true,
             getRawValue: (t) => toStrictNullOrNumber(t?.peakPower ?? t?.peak_power_w ?? t?.potenza_picco),
             getValue: (t) => fmtSingle(t?.peakPower ?? t?.peak_power_w ?? t?.potenza_picco, 'W/kg')
           },
@@ -1232,6 +1312,7 @@ export default function TabBatteriaTest({
             label: 'Countermovement Depth',
             unit: 'cm',
             dotColor: 'bg-teal-600',
+            defaultVisible: false,
             getRawValue: (t) => toStrictNullOrNumber(t?.cmjDepth ?? t?.cmj_depth),
             getValue: (t) => fmtSingle(t?.cmjDepth ?? t?.cmj_depth, 'cm')
           },
@@ -1240,6 +1321,7 @@ export default function TabBatteriaTest({
             label: 'Contraction Time',
             unit: 'ms',
             dotColor: 'bg-amber-500',
+            defaultVisible: false,
             getRawValue: (t) => toStrictNullOrNumber(t?.contractionTime ?? t?.contraction_time_ms),
             getValue: (t) => fmtSingle(t?.contractionTime ?? t?.contraction_time_ms, 'ms')
           },
@@ -1248,6 +1330,7 @@ export default function TabBatteriaTest({
             label: 'Eccentric Braking RFD',
             unit: 'N/s',
             dotColor: 'bg-teal-600',
+            defaultVisible: false,
             getRawValue: (t) => toStrictNullOrNumber(t?.eccBrakingRfd ?? t?.ecc_braking_rfd),
             getValue: (t) => fmtSingle(t?.eccBrakingRfd ?? t?.ecc_braking_rfd, 'N/s')
           },
@@ -1256,6 +1339,14 @@ export default function TabBatteriaTest({
             label: 'Eccentric Braking Impulse (SX / DX)',
             unit: 'N·s',
             dotColor: 'bg-sky-600',
+            defaultVisible: false,
+            getRawValue: (t) => {
+              const sx = toStrictNullOrNumber(t?.eccBrakingSX ?? t?.ecc_braking_sx);
+              const dx = toStrictNullOrNumber(t?.eccBrakingDX ?? t?.ecc_braking_dx);
+              if (sx === null && dx === null) return null;
+              return calcRatioLsi(sx, dx, operatedLimb) ?? (operatedLimb === 'SX' ? sx : dx);
+            },
+            getSymmetryMeta: (t) => buildSymMeta(t?.eccBrakingSX ?? t?.ecc_braking_sx, t?.eccBrakingDX ?? t?.ecc_braking_dx),
             getValue: (t) => fmtPair(t?.eccBrakingSX ?? t?.ecc_braking_sx, t?.eccBrakingDX ?? t?.ecc_braking_dx),
             getTooltip: (t) => {
               const sx = toStrictNullOrNumber(t?.eccBrakingSX ?? t?.ecc_braking_sx);
@@ -1276,6 +1367,14 @@ export default function TabBatteriaTest({
             label: 'Concentric Impulse (SX / DX)',
             unit: 'N·s',
             dotColor: 'bg-emerald-600',
+            defaultVisible: true,
+            getRawValue: (t) => {
+              const sx = toStrictNullOrNumber(t?.concImpulseSX ?? t?.conc_impulse_sx);
+              const dx = toStrictNullOrNumber(t?.concImpulseDX ?? t?.conc_impulse_dx);
+              if (sx === null && dx === null) return null;
+              return calcRatioLsi(sx, dx, operatedLimb) ?? (operatedLimb === 'SX' ? sx : dx);
+            },
+            getSymmetryMeta: (t) => buildSymMeta(t?.concImpulseSX ?? t?.conc_impulse_sx, t?.concImpulseDX ?? t?.conc_impulse_dx),
             getValue: (t) => fmtPair(t?.concImpulseSX ?? t?.conc_impulse_sx, t?.concImpulseDX ?? t?.conc_impulse_dx),
             getTooltip: (t) => {
               const sx = toStrictNullOrNumber(t?.concImpulseSX ?? t?.conc_impulse_sx);
@@ -1301,6 +1400,14 @@ export default function TabBatteriaTest({
             label: 'Altezza Salto (SX / DX)',
             unit: 'cm',
             dotColor: 'bg-emerald-600',
+            defaultVisible: true,
+            getRawValue: (t) => {
+              const sx = toStrictNullOrNumber(t?.slCmjHeightSX);
+              const dx = toStrictNullOrNumber(t?.slCmjHeightDX);
+              if (sx === null && dx === null) return null;
+              return calcRatioLsi(sx, dx, operatedLimb) ?? (operatedLimb === 'SX' ? sx : dx);
+            },
+            getSymmetryMeta: (t) => buildSymMeta(t?.slCmjHeightSX, t?.slCmjHeightDX),
             getValue: (t) => fmtPair(t?.slCmjHeightSX, t?.slCmjHeightDX),
             getTooltip: (t) => {
               const sx = toStrictNullOrNumber(t?.slCmjHeightSX);
@@ -1316,6 +1423,14 @@ export default function TabBatteriaTest({
             label: 'Peak Power / BM (SX / DX)',
             unit: 'W/kg',
             dotColor: 'bg-teal-600',
+            defaultVisible: true,
+            getRawValue: (t) => {
+              const sx = toStrictNullOrNumber(t?.slCmjPeakPowerSX);
+              const dx = toStrictNullOrNumber(t?.slCmjPeakPowerDX);
+              if (sx === null && dx === null) return null;
+              return calcRatioLsi(sx, dx, operatedLimb) ?? (operatedLimb === 'SX' ? sx : dx);
+            },
+            getSymmetryMeta: (t) => buildSymMeta(t?.slCmjPeakPowerSX, t?.slCmjPeakPowerDX),
             getValue: (t) => fmtPair(t?.slCmjPeakPowerSX, t?.slCmjPeakPowerDX),
             getTooltip: (t) => {
               const sx = toStrictNullOrNumber(t?.slCmjPeakPowerSX);
@@ -1327,10 +1442,49 @@ export default function TabBatteriaTest({
             }
           },
           {
+            key: 'slCmjEccImpulseSplit',
+            label: 'Eccentric Impulse (SX / DX)',
+            unit: 'N·s',
+            dotColor: 'bg-sky-600',
+            defaultVisible: true,
+            getRawValue: (t) => {
+              const sx = toStrictNullOrNumber(t?.slCmjEccImpulseSX ?? t?.sl_cmj_ecc_impulse_sx);
+              const dx = toStrictNullOrNumber(t?.slCmjEccImpulseDX ?? t?.sl_cmj_ecc_impulse_dx);
+              if (sx === null && dx === null) return null;
+              return calcRatioLsi(sx, dx, operatedLimb) ?? (operatedLimb === 'SX' ? sx : dx);
+            },
+            getSymmetryMeta: (t) =>
+              buildSymMeta(
+                t?.slCmjEccImpulseSX ?? t?.sl_cmj_ecc_impulse_sx,
+                t?.slCmjEccImpulseDX ?? t?.sl_cmj_ecc_impulse_dx
+              ),
+            getValue: (t) =>
+              fmtPair(
+                t?.slCmjEccImpulseSX ?? t?.sl_cmj_ecc_impulse_sx,
+                t?.slCmjEccImpulseDX ?? t?.sl_cmj_ecc_impulse_dx
+              ),
+            getTooltip: (t) => {
+              const sx = toStrictNullOrNumber(t?.slCmjEccImpulseSX ?? t?.sl_cmj_ecc_impulse_sx);
+              const dx = toStrictNullOrNumber(t?.slCmjEccImpulseDX ?? t?.sl_cmj_ecc_impulse_dx);
+              const lsi = calcRatioLsi(sx, dx, operatedLimb);
+              return sx !== null && dx !== null
+                ? { title: 'Eccentric Impulse SL (SX vs DX)', sx: `${sx} N·s`, dx: `${dx} N·s`, asym: lsi ? `LSI: ${lsi}%` : 'LSI: N/A' }
+                : null;
+            }
+          },
+          {
             key: 'slCmjRsiSplit',
             label: 'RSImod (SX / DX)',
             unit: 'm/s',
             dotColor: 'bg-emerald-600',
+            defaultVisible: false,
+            getRawValue: (t) => {
+              const sx = toStrictNullOrNumber(t?.slCmjRsiSX);
+              const dx = toStrictNullOrNumber(t?.slCmjRsiDX);
+              if (sx === null && dx === null) return null;
+              return calcRatioLsi(sx, dx, operatedLimb) ?? (operatedLimb === 'SX' ? sx : dx);
+            },
+            getSymmetryMeta: (t) => buildSymMeta(t?.slCmjRsiSX, t?.slCmjRsiDX),
             getValue: (t) => fmtPair(t?.slCmjRsiSX, t?.slCmjRsiDX),
             getTooltip: (t) => {
               const sx = toStrictNullOrNumber(t?.slCmjRsiSX);
@@ -1346,6 +1500,14 @@ export default function TabBatteriaTest({
             label: 'Countermovement Depth (SX / DX)',
             unit: 'cm',
             dotColor: 'bg-teal-600',
+            defaultVisible: false,
+            getRawValue: (t) => {
+              const sx = toStrictNullOrNumber(t?.slCmjDepthSX);
+              const dx = toStrictNullOrNumber(t?.slCmjDepthDX);
+              if (sx === null && dx === null) return null;
+              return calcRatioLsi(sx, dx, operatedLimb) ?? (operatedLimb === 'SX' ? sx : dx);
+            },
+            getSymmetryMeta: (t) => buildSymMeta(t?.slCmjDepthSX, t?.slCmjDepthDX),
             getValue: (t) => fmtPair(t?.slCmjDepthSX, t?.slCmjDepthDX),
             getTooltip: (t) => {
               const sx = toStrictNullOrNumber(t?.slCmjDepthSX);
@@ -1366,6 +1528,7 @@ export default function TabBatteriaTest({
             label: 'Altezza Caduta Box',
             unit: '-',
             dotColor: 'bg-amber-500',
+            defaultVisible: false,
             getValue: (t) => {
               const hasAnyDj =
                 toStrictNullOrNumber(t?.djJumpHeight) !== null ||
@@ -1379,6 +1542,7 @@ export default function TabBatteriaTest({
             label: 'Altezza Salto (cm)',
             unit: 'cm',
             dotColor: 'bg-emerald-600',
+            defaultVisible: true,
             getRawValue: (t) => toStrictNullOrNumber(t?.djJumpHeight),
             getValue: (t) => fmtSingle(t?.djJumpHeight, 'cm')
           },
@@ -1387,31 +1551,35 @@ export default function TabBatteriaTest({
             label: 'Ground Contact Time GCT (<250ms)',
             unit: 'ms',
             dotColor: 'bg-amber-500',
+            defaultVisible: true,
             getRawValue: (t) => toStrictNullOrNumber(t?.djContactTime),
             getValue: (t) => fmtSingle(t?.djContactTime, 'ms')
           },
           {
             key: 'rsiDropJump',
-            label: '1. Efficienza Pliometrica RSI (>2.0)',
+            label: 'RSI (>2.0)',
             unit: 'idx',
             dotColor: 'bg-emerald-600',
+            defaultVisible: true,
             getRawValue: (t) => extractMetricFromSingleTest(t, ['rsiDropJump', 'djRSI', 'dj_rsi'], false, operatedLimb),
             getValue: (t) =>
               fmtSingle(extractMetricFromSingleTest(t, ['rsiDropJump', 'djRSI', 'dj_rsi'], false, operatedLimb), 'idx')
           },
           {
             key: 'djTtpfMs',
-            label: '2. Time to Peak Force TTPF (80-120ms)',
+            label: 'Time to Peak Force TTPF (80-120ms)',
             unit: 'ms',
             dotColor: 'bg-teal-600',
+            defaultVisible: false,
             getRawValue: (t) => toStrictNullOrNumber(t?.djTtpfMs),
             getValue: (t) => fmtSingle(t?.djTtpfMs, 'ms')
           },
           {
             key: 'djTakeoffAsymMs',
-            label: '3. Asimmetria Temporale Stacco (<10ms)',
+            label: 'Asimmetria Temporale Stacco (<10ms)',
             unit: 'ms',
             dotColor: 'bg-emerald-600',
+            defaultVisible: false,
             getRawValue: (t) => toStrictNullOrNumber(t?.djTakeoffAsymMs, true),
             getValue: (t) => {
               const v = toStrictNullOrNumber(t?.djTakeoffAsymMs, true);
@@ -1423,6 +1591,7 @@ export default function TabBatteriaTest({
             label: 'Landing Peak Force LSI (>=90%)',
             unit: '%',
             dotColor: 'bg-emerald-600',
+            defaultVisible: false,
             getRawValue: (t) => {
               const calc = calcRatioLsi(t?.djLandingPeakSX, t?.djLandingPeakDX, operatedLimb);
               if (calc !== null) return parseFloat(calc);
@@ -1440,6 +1609,7 @@ export default function TabBatteriaTest({
             label: 'Concentric Impulse LSI (>=95%)',
             unit: '%',
             dotColor: 'bg-teal-600',
+            defaultVisible: false,
             getRawValue: (t) => {
               const calc = calcRatioLsi(t?.djConcImpulseSX, t?.djConcImpulseDX, operatedLimb);
               if (calc !== null) return parseFloat(calc);
@@ -1462,6 +1632,7 @@ export default function TabBatteriaTest({
             label: 'Altezza Caduta Box',
             unit: 'cm',
             dotColor: 'bg-amber-500',
+            defaultVisible: false,
             getValue: (t) => {
               const hasAnySlDj =
                 toStrictNullOrNumber(t?.slDjCtSX) !== null ||
@@ -1475,6 +1646,14 @@ export default function TabBatteriaTest({
             label: 'Ground Contact Time (SX / DX)',
             unit: 'ms',
             dotColor: 'bg-amber-500',
+            defaultVisible: true,
+            getRawValue: (t) => {
+              const sx = toStrictNullOrNumber(t?.slDjCtSX);
+              const dx = toStrictNullOrNumber(t?.slDjCtDX);
+              if (sx === null && dx === null) return null;
+              return calcRatioLsi(sx, dx, operatedLimb) ?? (operatedLimb === 'SX' ? sx : dx);
+            },
+            getSymmetryMeta: (t) => buildSymMeta(t?.slDjCtSX, t?.slDjCtDX),
             getValue: (t) => fmtPair(t?.slDjCtSX, t?.slDjCtDX)
           },
           {
@@ -1482,6 +1661,14 @@ export default function TabBatteriaTest({
             label: 'RSI (SX / DX)',
             unit: 'm/s',
             dotColor: 'bg-emerald-600',
+            defaultVisible: true,
+            getRawValue: (t) => {
+              const sx = toStrictNullOrNumber(t?.slDjRsiSX);
+              const dx = toStrictNullOrNumber(t?.slDjRsiDX);
+              if (sx === null && dx === null) return null;
+              return calcRatioLsi(sx, dx, operatedLimb) ?? (operatedLimb === 'SX' ? sx : dx);
+            },
+            getSymmetryMeta: (t) => buildSymMeta(t?.slDjRsiSX, t?.slDjRsiDX),
             getValue: (t) => fmtPair(t?.slDjRsiSX, t?.slDjRsiDX)
           },
           {
@@ -1489,6 +1676,14 @@ export default function TabBatteriaTest({
             label: 'Altezza Salto (SX / DX)',
             unit: 'cm',
             dotColor: 'bg-teal-600',
+            defaultVisible: true,
+            getRawValue: (t) => {
+              const sx = toStrictNullOrNumber(t?.slDjHeightSX);
+              const dx = toStrictNullOrNumber(t?.slDjHeightDX);
+              if (sx === null && dx === null) return null;
+              return calcRatioLsi(sx, dx, operatedLimb) ?? (operatedLimb === 'SX' ? sx : dx);
+            },
+            getSymmetryMeta: (t) => buildSymMeta(t?.slDjHeightSX, t?.slDjHeightDX),
             getValue: (t) => fmtPair(t?.slDjHeightSX, t?.slDjHeightDX)
           },
           {
@@ -1496,6 +1691,14 @@ export default function TabBatteriaTest({
             label: 'Braking Impulse (SX / DX)',
             unit: 'N·s',
             dotColor: 'bg-emerald-600',
+            defaultVisible: false,
+            getRawValue: (t) => {
+              const sx = toStrictNullOrNumber(t?.slDjBrakingSX);
+              const dx = toStrictNullOrNumber(t?.slDjBrakingDX);
+              if (sx === null && dx === null) return null;
+              return calcRatioLsi(sx, dx, operatedLimb) ?? (operatedLimb === 'SX' ? sx : dx);
+            },
+            getSymmetryMeta: (t) => buildSymMeta(t?.slDjBrakingSX, t?.slDjBrakingDX),
             getValue: (t) => fmtPair(t?.slDjBrakingSX, t?.slDjBrakingDX)
           }
         ];
@@ -1505,145 +1708,205 @@ export default function TabBatteriaTest({
         standardRows = [];
     }
 
-    // Estrae tutte le metriche personalizzate (non nascoste) associate al dominio corrente
-    const relevantTestTypes = getCustomTestTypesForSubTab(activeSubTab);
+    // Estrae tutte le metriche personalizzate/VALD associate al dominio corrente
+    const relevantTestTypes = getCustomTestTypesForSubTab(subTabId);
     const customMetricsMap = new Map();
     const hiddenMetricsSet = new Set();
 
-    displayedSessions.forEach(sess => {
-      const cmObj = sess?.custom_metrics;
-      if (!cmObj || typeof cmObj !== 'object') return;
-      relevantTestTypes.forEach(tType => {
-        const list = cmObj[tType];
-        if (!Array.isArray(list)) return;
-        list.forEach(m => {
-          if (!m?.metric_name) return;
-          const compositeKey = `${tType}::${m.metric_name.trim().toLowerCase()}`;
-          const isBi = Boolean(
-            m.is_bilateral_lr ||
-            m.metric_value_sx !== null && m.metric_value_sx !== undefined ||
-            m.metric_value_dx !== null && m.metric_value_dx !== undefined
-          );
-          if (m.is_hidden) {
-            hiddenMetricsSet.add(compositeKey);
-            customMetricsMap.delete(compositeKey);
-          } else if (!hiddenMetricsSet.has(compositeKey)) {
-            const prevDef = customMetricsMap.get(compositeKey);
-            customMetricsMap.set(compositeKey, {
-              testType: tType,
-              metricName: m.metric_name.trim(),
-              unit: m.unit || prevDef?.unit || '',
-              isBilateralLR: Boolean(isBi || prevDef?.isBilateralLR)
-            });
-          }
+    if (!skipCustom) {
+      sessionsPool.forEach((sess) => {
+        const cmObj = sess?.custom_metrics;
+        if (!cmObj || typeof cmObj !== 'object') return;
+        relevantTestTypes.forEach((tType) => {
+          const list = cmObj[tType];
+          if (!Array.isArray(list)) return;
+          list.forEach((m) => {
+            if (!m?.metric_name) return;
+            const compositeKey = `${tType}::${m.metric_name.trim().toLowerCase()}`;
+            const isBi = Boolean(
+              m.is_bilateral_lr ||
+                (m.metric_value_sx !== null && m.metric_value_sx !== undefined) ||
+                (m.metric_value_dx !== null && m.metric_value_dx !== undefined)
+            );
+            if (!includeHiddenCustom && m.is_hidden) {
+              hiddenMetricsSet.add(compositeKey);
+              customMetricsMap.delete(compositeKey);
+            } else if (includeHiddenCustom || !hiddenMetricsSet.has(compositeKey)) {
+              const prevDef = customMetricsMap.get(compositeKey);
+              customMetricsMap.set(compositeKey, {
+                testType: tType,
+                metricName: m.metric_name.trim(),
+                unit: m.unit || prevDef?.unit || '',
+                isBilateralLR: Boolean(isBi || prevDef?.isBilateralLR)
+              });
+            }
+          });
         });
       });
-    });
+    }
 
-    const dynamicCustomRows = Array.from(customMetricsMap.values()).map(cmDef => {
-      if (cmDef.isBilateralLR) {
-        return {
-          key: `custom_${cmDef.testType}_${cmDef.metricName}`,
-          label: `${cmDef.metricName} (SX / DX)`,
-          unit: cmDef.unit || '',
-          isCustomMetric: true,
-          isBilateralLR: true,
-          customTestType: cmDef.testType,
-          customMetricName: cmDef.metricName,
-          dotColor: 'bg-sky-600',
-          getRawValue: (t) => {
-            const arr = t?.custom_metrics?.[cmDef.testType];
-            if (!Array.isArray(arr)) return null;
-            const found = arr.find(
-              item => !item.is_hidden && item.metric_name?.trim().toLowerCase() === cmDef.metricName.toLowerCase()
-            );
-            if (!found) return null;
-            const sx = toStrictNullOrNumber(found.metric_value_sx, true);
-            const dx = toStrictNullOrNumber(found.metric_value_dx, true);
-            if (sx !== null && dx !== null) {
-              return calcRatioLsi(sx, dx, operatedLimb);
-            }
-            return operatedLimb === 'SX' ? sx : dx;
-          },
-          getValue: (t) => {
-            const arr = t?.custom_metrics?.[cmDef.testType];
-            if (!Array.isArray(arr)) return 'Non testato';
-            const found = arr.find(
-              item => !item.is_hidden && item.metric_name?.trim().toLowerCase() === cmDef.metricName.toLowerCase()
-            );
-            if (!found) return 'Non testato';
-            const sx = toStrictNullOrNumber(found.metric_value_sx, true);
-            const dx = toStrictNullOrNumber(found.metric_value_dx, true);
-            if (sx === null && dx === null) return 'Non testato';
-            return `${sx ?? 'N/A'} / ${dx ?? 'N/A'}`;
-          },
-          getTooltip: (t) => {
-            const arr = t?.custom_metrics?.[cmDef.testType];
-            if (!Array.isArray(arr)) return null;
-            const found = arr.find(
-              item => !item.is_hidden && item.metric_name?.trim().toLowerCase() === cmDef.metricName.toLowerCase()
-            );
-            if (!found) return null;
-            const sx = toStrictNullOrNumber(found.metric_value_sx, true);
-            const dx = toStrictNullOrNumber(found.metric_value_dx, true);
-            if (sx === null && dx === null) return null;
-            const lsi = calcRatioLsi(sx, dx, operatedLimb);
-            const lsiNum = lsi !== null ? parseFloat(lsi) : null;
-            const deficitPct = lsiNum !== null ? parseFloat((lsiNum - 100).toFixed(1)) : null;
-            const u = cmDef.unit ? ` ${cmDef.unit}` : '';
-            return {
-              title: `${cmDef.metricName} (SX vs DX)`,
-              sx: sx !== null ? `${sx}${u}` : 'N/A',
-              dx: dx !== null ? `${dx}${u}` : 'N/A',
-              asym:
-                lsi !== null
-                  ? `LSI: ${lsi}% • Deficit: ${deficitPct > 0 ? `+${deficitPct}` : deficitPct}%`
-                  : 'LSI: N/A'
-            };
-          }
-        };
-      }
+    // Evita righe doppie fra legacy standard e VALD custom ufficiale con stesso significato
+    const customLowerNames = new Set(
+      Array.from(customMetricsMap.values()).map((d) => d.metricName.toLowerCase())
+    );
+    const filteredStandard = standardRows
+      .filter((row) => {
+        if (
+          subTabId === 'CMJ_BILATERAL' &&
+          row.key === 'eccBrakingRfd' &&
+          customLowerNames.has('eccentric braking rfd')
+        ) {
+          return false;
+        }
+        if (
+          subTabId === 'CMJ_BILATERAL' &&
+          row.key === 'eccBrakingSplit' &&
+          (customLowerNames.has('eccentric impulse') ||
+            customLowerNames.has('eccentric deceleration impulse') ||
+            customLowerNames.has('eccentric braking impulse'))
+        ) {
+          return false;
+        }
+        return includeHiddenStandard || isStandardRowVisible(subTabId, row);
+      })
+      .filter((row) => sessionsPool.some((sess) => hasRowValueInSession(row, sess)));
 
-      return {
-        key: `custom_${cmDef.testType}_${cmDef.metricName}`,
-        label: cmDef.metricName,
-        unit: cmDef.unit || '',
-        isCustomMetric: true,
-        customTestType: cmDef.testType,
-        customMetricName: cmDef.metricName,
-        dotColor: 'bg-emerald-500',
-        getRawValue: (t) => {
+    const dynamicCustomRows = Array.from(customMetricsMap.values())
+      .map((cmDef) => {
+        const findInSess = (t) => {
           const arr = t?.custom_metrics?.[cmDef.testType];
           if (!Array.isArray(arr)) return null;
-          const found = arr.find(
-            item => !item.is_hidden && item.metric_name?.trim().toLowerCase() === cmDef.metricName.toLowerCase()
+          return arr.find(
+            (item) =>
+              (includeHiddenCustom || !item.is_hidden) &&
+              item.metric_name?.trim().toLowerCase() === cmDef.metricName.toLowerCase()
           );
-          return found ? toStrictNullOrNumber(found.metric_value, true) : null;
-        },
-        getValue: (t) => {
-          const arr = t?.custom_metrics?.[cmDef.testType];
-          if (!Array.isArray(arr)) return 'Non testato';
-          const found = arr.find(
-            item => !item.is_hidden && item.metric_name?.trim().toLowerCase() === cmDef.metricName.toLowerCase()
-          );
-          const val = found ? toStrictNullOrNumber(found.metric_value, true) : null;
-          if (val === null) return 'Non testato';
-          return `${val}${cmDef.unit ? ` ${cmDef.unit}` : ''}`;
-        }
-      };
-    });
+        };
 
-    return [...standardRows, ...dynamicCustomRows];
+        if (cmDef.isBilateralLR) {
+          return {
+            key: `custom_${cmDef.testType}_${cmDef.metricName}`,
+            label: `${cmDef.metricName} (SX / DX)`,
+            unit: cmDef.unit || '',
+            isCustomMetric: true,
+            isBilateralLR: true,
+            customTestType: cmDef.testType,
+            customMetricName: cmDef.metricName,
+            dotColor: 'bg-sky-600',
+            getRawValue: (t) => {
+              const found = findInSess(t);
+              if (!found) return null;
+              const sx = toStrictNullOrNumber(found.metric_value_sx, true);
+              const dx = toStrictNullOrNumber(found.metric_value_dx, true);
+              if (sx !== null && dx !== null) {
+                return calcRatioLsi(sx, dx, operatedLimb);
+              }
+              return operatedLimb === 'SX' ? sx : dx;
+            },
+            getSymmetryMeta: (t) => {
+              const found = findInSess(t);
+              if (!found) return null;
+              return buildSymMeta(found.metric_value_sx, found.metric_value_dx, true);
+            },
+            getValue: (t) => {
+              const found = findInSess(t);
+              if (!found) return 'Non testato';
+              const sx = toStrictNullOrNumber(found.metric_value_sx, true);
+              const dx = toStrictNullOrNumber(found.metric_value_dx, true);
+              if (sx === null && dx === null) return 'Non testato';
+              return `${sx ?? 'N/A'} / ${dx ?? 'N/A'}`;
+            },
+            getTooltip: (t) => {
+              const found = findInSess(t);
+              if (!found) return null;
+              const sx = toStrictNullOrNumber(found.metric_value_sx, true);
+              const dx = toStrictNullOrNumber(found.metric_value_dx, true);
+              if (sx === null && dx === null) return null;
+              const lsi = calcRatioLsi(sx, dx, operatedLimb);
+              const lsiNum = lsi !== null ? parseFloat(lsi) : null;
+              const deficitPct = lsiNum !== null ? parseFloat((lsiNum - 100).toFixed(1)) : null;
+              const u = cmDef.unit ? ` ${cmDef.unit}` : '';
+              return {
+                title: `${cmDef.metricName} (SX vs DX)`,
+                sx: sx !== null ? `${sx}${u}` : 'N/A',
+                dx: dx !== null ? `${dx}${u}` : 'N/A',
+                asym:
+                  lsi !== null
+                    ? `LSI: ${lsi}% • Deficit: ${deficitPct > 0 ? `+${deficitPct}` : deficitPct}%`
+                    : 'LSI: N/A'
+              };
+            }
+          };
+        }
+
+        return {
+          key: `custom_${cmDef.testType}_${cmDef.metricName}`,
+          label: cmDef.metricName,
+          unit: cmDef.unit || '',
+          isCustomMetric: true,
+          customTestType: cmDef.testType,
+          customMetricName: cmDef.metricName,
+          dotColor: 'bg-emerald-500',
+          getRawValue: (t) => {
+            const found = findInSess(t);
+            return found ? toStrictNullOrNumber(found.metric_value, true) : null;
+          },
+          getValue: (t) => {
+            const found = findInSess(t);
+            const val = found ? toStrictNullOrNumber(found.metric_value, true) : null;
+            if (val === null) return 'Non testato';
+            return `${val}${cmDef.unit ? ` ${cmDef.unit}` : ''}`;
+          }
+        };
+      })
+      .filter((row) => sessionsPool.some((sess) => hasRowValueInSession(row, sess)));
+
+    return [...filteredStandard, ...dynamicCustomRows];
   };
 
-  const rows = getSubTabRows();
+  const rows = buildRowsForSubTab(activeSubTab, displayedSessions);
+
+  // Date indipendenti per singolo test: mostra ESCLUSIVAMENTE le date in cui questo test ha almeno un valore valido
+  const domainSessions = useMemo(() => {
+    if (displayedSessions.length === 0) return [];
+    const activeRows = buildRowsForSubTab(activeSubTab, displayedSessions);
+    if (activeRows.length > 0) {
+      return displayedSessions.filter((sess) =>
+        activeRows.some((row) => hasRowValueInSession(row, sess))
+      );
+    }
+    const allPossibleRows = buildRowsForSubTab(activeSubTab, displayedSessions, {
+      includeHiddenStandard: true,
+      includeHiddenCustom: true
+    });
+    return displayedSessions.filter((sess) =>
+      allPossibleRows.some((row) => hasRowValueInSession(row, sess))
+    );
+  }, [displayedSessions, activeSubTab, stdMetricVis, operatedLimb, selectedPhase]);
+
+  const standardCatalogItemsForActiveTab = useMemo(() => {
+    const stdRowsWithData = buildRowsForSubTab(activeSubTab, displayedSessions, {
+      includeHiddenStandard: true,
+      skipCustom: true
+    });
+    return stdRowsWithData.map((r) => ({
+      id: `std::${activeSubTab}::${r.key}`,
+      isStandard: true,
+      standardKey: r.key,
+      subTabId: activeSubTab,
+      metricName: r.label,
+      unit: r.unit && r.unit !== '-' ? r.unit : '',
+      isVisible: isStandardRowVisible(activeSubTab, r),
+      isBilateralLR: Boolean(r.getSymmetryMeta)
+    }));
+  }, [activeSubTab, displayedSessions, stdMetricVis, operatedLimb, selectedPhase]);
 
   const getDeltaText = (row, currTest, tIdx) => {
     const currVal = row.getRawValue ? row.getRawValue(currTest) : toStrictNullOrNumber(currTest?.[row.key]);
     if (currVal === null || tIdx === 0) return null;
 
     for (let p = tIdx - 1; p >= 0; p--) {
-      const prevSession = displayedSessions[p];
+      const prevSession = domainSessions[p];
       const prevVal = row.getRawValue ? row.getRawValue(prevSession) : toStrictNullOrNumber(prevSession?.[row.key]);
       if (prevVal !== null && prevVal > 0) {
         const diffPct = (((currVal - prevVal) / Math.abs(prevVal)) * 100).toFixed(1);
@@ -1672,7 +1935,24 @@ export default function TabBatteriaTest({
     { id: 'DJ_BILATERAL', label: '📦 Drop Jump Bipodalico' },
     { id: 'DJ_SL', label: '⚡ SL Drop Jump' }
   ];
-  const visibleSubTabs = allSubTabs.filter(tab => !allowedSubTabs || allowedSubTabs.includes(tab.id));
+
+  // Nasconde completamente i test che non hanno nessuna valutazione registrata per questo atleta
+  const visibleSubTabs = useMemo(() => {
+    return allSubTabs.filter((tab) => {
+      if (allowedSubTabs && !allowedSubTabs.includes(tab.id)) return false;
+      const anyRows = buildRowsForSubTab(tab.id, displayedSessions, {
+        includeHiddenStandard: true,
+        includeHiddenCustom: true
+      });
+      return anyRows.length > 0;
+    });
+  }, [allowedSubTabs, displayedSessions, operatedLimb, selectedPhase]);
+
+  React.useEffect(() => {
+    if (visibleSubTabs.length > 0 && !visibleSubTabs.some((t) => t.id === activeSubTab)) {
+      setActiveSubTab(visibleSubTabs[0].id);
+    }
+  }, [visibleSubTabs, activeSubTab]);
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 select-none w-full items-start">
@@ -1782,52 +2062,71 @@ export default function TabBatteriaTest({
             </div>
           )}
 
-          <div className="flex items-center justify-between gap-2 p-1.5 bg-slate-200/50 rounded-xl border border-slate-300/60 print:hidden">
-            <div className="flex items-center gap-1.5 flex-nowrap overflow-x-auto scrollbar-none">
-              {visibleSubTabs.map((tab) => {
-                const isActive = activeSubTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setActiveSubTab(tab.id)}
-                    className={`px-3.5 py-2 rounded-lg text-xs transition-all whitespace-nowrap cursor-pointer shrink-0 border ${
-                      isActive
-                        ? 'bg-emerald-100/80 text-emerald-900 border-emerald-300/50 font-bold shadow-none'
-                        : 'border-transparent text-slate-700 hover:text-slate-900 hover:bg-slate-200/60 font-semibold'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                );
-              })}
+          {visibleSubTabs.length > 0 && (
+            <div className="flex items-center justify-between gap-2 p-1.5 bg-slate-200/50 rounded-xl border border-slate-300/60 print:hidden">
+              <div className="flex items-center gap-1.5 flex-nowrap overflow-x-auto scrollbar-none">
+                {visibleSubTabs.map((tab) => {
+                  const isActive = activeSubTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setActiveSubTab(tab.id)}
+                      className={`px-3.5 py-2 rounded-lg text-xs transition-all whitespace-nowrap cursor-pointer shrink-0 border ${
+                        isActive
+                          ? 'bg-emerald-100/80 text-emerald-900 border-emerald-300/50 font-bold shadow-none'
+                          : 'border-transparent text-slate-700 hover:text-slate-900 hover:bg-slate-200/60 font-semibold'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                onClick={() => setValdCatalogOpen(true)}
+                title="Seleziona con flag quali metriche VALD e cliniche mostrare in questa tabella e nel Report A4"
+                className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-emerald-50 text-slate-700 hover:text-emerald-900 border border-slate-300/80 hover:border-emerald-300 text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer shrink-0 transition-colors"
+              >
+                <CheckSquare className="w-3.5 h-3.5 text-emerald-700" />
+                <span>Metriche visibili</span>
+                {activeSubTabCatalogCount + standardCatalogItemsForActiveTab.length > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full bg-slate-100 border border-slate-300/60 font-mono text-[10px] text-slate-700">
+                    {rows.length}/
+                    {Math.max(
+                      rows.length,
+                      activeSubTabCatalogCount + standardCatalogItemsForActiveTab.length
+                    )}
+                  </span>
+                )}
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => setValdCatalogOpen(true)}
-              title="Cerca e attiva qualsiasi metrica VALD ForceDecks / DynaMo archiviata per questo test"
-              className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-emerald-50 text-slate-700 hover:text-emerald-900 border border-slate-300/80 hover:border-emerald-300 text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer shrink-0 transition-colors"
-            >
-              <Plus className="w-3.5 h-3.5 text-emerald-700" />
-              <span>Metriche</span>
-              {activeSubTabCatalogCount > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full bg-slate-100 border border-slate-300/60 font-mono text-[10px] text-slate-700">
-                  {activeSubTabCatalogCount}
-                </span>
-              )}
-            </button>
-          </div>
+          )}
 
-          {/* TABELLA STORICO LONGITUDINALE MULTI-SESSIONE */}
-          <div className="overflow-x-auto overflow-y-auto max-h-[520px] rounded-xl border border-slate-300/60 bg-slate-50 w-full scrollbar-thin">
-            <table className="w-full min-w-max text-left border-collapse">
-              <thead>
-                <tr className="border-b border-slate-300/60 text-[11px] font-mono font-bold text-slate-600 uppercase tracking-wider bg-slate-100">
-                  <th className="sticky top-0 left-0 z-40 bg-slate-100 border-b border-r border-slate-300/60 py-3.5 px-4 text-slate-800 font-bold min-w-[240px] w-[250px]">
-                    Parametro Metrica
-                  </th>
+          {/* TABELLA STORICO LONGITUDINALE MULTI-SESSIONE (SOLO DATE REALMENTE TESTATE) */}
+          {visibleSubTabs.length === 0 || domainSessions.length === 0 ? (
+            <div className="py-12 px-4 rounded-xl border border-slate-300/60 bg-slate-50 text-center space-y-2.5">
+              <div className="w-8 h-8 rounded-lg bg-sky-100/80 text-sky-900 border border-sky-300/50 flex items-center justify-center mx-auto">
+                <Activity className="w-4 h-4 text-sky-900" />
+              </div>
+              <p className="text-sm font-bold text-slate-800">
+                Nessun test registrato per {patient?.nome} {patient?.cognome}
+              </p>
+              <p className="text-xs text-slate-600 max-w-sm mx-auto">
+                Le tabelle e le date compaiono automaticamente appena viene registrato o sincronizzato da VALD Hub un test valido.
+              </p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto overflow-y-auto max-h-[520px] rounded-xl border border-slate-300/60 bg-slate-50 w-full scrollbar-thin">
+              <table className="w-full min-w-max text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-300/60 text-[11px] font-mono font-bold text-slate-600 uppercase tracking-wider bg-slate-100">
+                    <th className="sticky top-0 left-0 z-40 bg-slate-100 border-b border-r border-slate-300/60 py-3.5 px-4 text-slate-800 font-bold min-w-[240px] w-[250px]">
+                      Parametro Metrica
+                    </th>
 
-                  {displayedSessions.map((t) => {
+                    {domainSessions.map((t) => {
                     const isSelected = t.id === selectedTestId;
                     return (
                       <th
@@ -1905,20 +2204,13 @@ export default function TabBatteriaTest({
               </thead>
 
               <tbody className="divide-y divide-slate-300/60 text-xs">
-                {displayedSessions.length === 0 ? (
+                {rows.length === 0 ? (
                   <tr>
-                    <td colSpan={10} className="py-14 text-center text-slate-600 font-semibold bg-slate-50">
-                      <div className="space-y-2.5 max-w-sm mx-auto">
-                        <div className="w-8 h-8 rounded-lg bg-sky-100/80 text-sky-900 border border-sky-300/50 flex items-center justify-center mx-auto">
-                          <Activity className="w-4 h-4 text-sky-900" />
-                        </div>
-                        <p className="text-sm font-bold text-slate-800">
-                          Nessun test registrato per {patient?.nome} {patient?.cognome}
-                        </p>
-                        <p className="text-xs text-slate-600">
-                          Clicca su <strong className="text-slate-800 font-bold">&quot;+ Rileva Singolo Test&quot;</strong> per scegliere quale test clinico inserire.
-                        </p>
-                      </div>
+                    <td colSpan={domainSessions.length + 1} className="py-10 text-center text-slate-600 font-semibold bg-slate-50">
+                      <p className="text-xs text-slate-600">
+                        Nessuna metrica selezionata per questa tabella. Clicca su{' '}
+                        <strong className="text-slate-800">&quot;Metriche visibili&quot;</strong> per scegliere quali metriche mostrare.
+                      </p>
                     </td>
                   </tr>
                 ) : (
@@ -1969,8 +2261,8 @@ export default function TabBatteriaTest({
                         </div>
                       </td>
 
-                      {/* Colonne Sessioni Registrate */}
-                      {displayedSessions.map((t, tIdx) => {
+                      {/* Colonne Sessioni Registrate (esclusivamente date eseguite per questo test) */}
+                      {domainSessions.map((t, tIdx) => {
                         const isSelected = t.id === selectedTestId;
                         const displayVal = row.getValue
                           ? row.getValue(t)
@@ -1980,6 +2272,7 @@ export default function TabBatteriaTest({
                         const isUntested =
                           displayVal === 'Non testato' || displayVal === 'N/A' || displayVal === 'N/D' || displayVal === '-';
                         const delta = !isUntested ? getDeltaText(row, t, tIdx) : null;
+                        const symMeta = !isUntested && row.getSymmetryMeta ? row.getSymmetryMeta(t) : null;
                         const tooltipData = !isUntested && row.getTooltip ? row.getTooltip(t) : null;
 
                         return (
@@ -1993,36 +2286,52 @@ export default function TabBatteriaTest({
                             }`}
                           >
                             {isUntested ? (
-                              <span className="inline-block px-2 py-0.5 rounded bg-slate-200/70 text-slate-600 text-[11px] font-sans font-semibold">
-                                Non testato
+                              <span className="inline-block px-2 py-0.5 rounded bg-slate-200/60 text-slate-400 text-[10px] font-sans font-semibold">
+                                —
                               </span>
                             ) : (
-                              <div className="flex items-center justify-center gap-1.5 flex-wrap relative">
-                                <span className="font-bold text-[13px] text-slate-800 tabular-nums">
-                                  {displayVal}
-                                </span>
-                                {delta && (
-                                  <span
-                                    className={`text-[10px] font-bold font-mono px-1.5 py-0.5 rounded-md border ${
-                                      delta.startsWith('+')
-                                        ? 'bg-emerald-100/80 text-emerald-900 border-emerald-300/50'
-                                        : 'bg-rose-100/80 text-rose-900 border-rose-300/50'
+                              <div className="flex flex-col items-center justify-center gap-1 relative">
+                                <div className="flex items-center justify-center gap-1.5 flex-wrap">
+                                  <span className="font-bold text-[13px] text-slate-800 tabular-nums">
+                                    {displayVal}
+                                  </span>
+                                  {delta && (
+                                    <span
+                                      className={`text-[10px] font-bold font-mono px-1.5 py-0.5 rounded-md border ${
+                                        delta.startsWith('+')
+                                          ? 'bg-emerald-100/80 text-emerald-900 border-emerald-300/50'
+                                          : 'bg-rose-100/80 text-rose-900 border-rose-300/50'
+                                      }`}
+                                    >
+                                      {delta}
+                                    </span>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleDeleteSingleCellMetric(t, row);
+                                    }}
+                                    title={`Elimina ${row.label} da ${t.session_name || t.label}`}
+                                    className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-rose-100 text-slate-400 hover:text-rose-800 transition-all cursor-pointer print:hidden"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                  </button>
+                                </div>
+                                {symMeta && symMeta.lsiPct !== null && (
+                                  <div
+                                    className={`text-[9.5px] font-mono font-bold px-1.5 py-0.5 rounded border ${
+                                      parseFloat(symMeta.lsiPct) >= 90
+                                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                        : parseFloat(symMeta.lsiPct) >= 80
+                                        ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                        : 'bg-rose-50 text-rose-800 border-rose-200'
                                     }`}
                                   >
-                                    {delta}
-                                  </span>
+                                    LSI {symMeta.lsiPct}% • Def{' '}
+                                    {symMeta.deficitPct > 0 ? `+${symMeta.deficitPct}` : symMeta.deficitPct}%
+                                  </div>
                                 )}
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleDeleteSingleCellMetric(t, row);
-                                  }}
-                                  title={`Elimina ${row.label} da ${t.session_name || t.label}`}
-                                  className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-rose-100 text-slate-400 hover:text-rose-800 transition-all cursor-pointer print:hidden"
-                                >
-                                  <Trash2 className="w-3 h-3" />
-                                </button>
                               </div>
                             )}
 
@@ -2061,20 +2370,23 @@ export default function TabBatteriaTest({
               </tbody>
             </table>
           </div>
+          )}
 
         </div>
 
         {/* GRAFICO MULTIMETRICA ALLINEATO ALLA TABELLA (2/3 LARGHEZZA, SOTTO LA TABELLA) */}
-        <div className="w-full break-inside-avoid">
-          <UIErrorBoundary title="Grafico Multimetrico Temporaneamente Non Disponibile">
-            <GraficoMultimetrica
-              key={`multimetric-${displayedSessions.length}-${testsHistorySignature.length}-${activeSubTab}`}
-              tests={displayedSessions}
-              activeSubTab={activeSubTab}
-              operatedLimb={operatedLimb}
-            />
-          </UIErrorBoundary>
-        </div>
+        {visibleSubTabs.length > 0 && domainSessions.length > 0 && (
+          <div className="w-full break-inside-avoid">
+            <UIErrorBoundary title="Grafico Multimetrico Temporaneamente Non Disponibile">
+              <GraficoMultimetrica
+                key={`multimetric-${domainSessions.length}-${testsHistorySignature.length}-${activeSubTab}`}
+                tests={domainSessions}
+                activeSubTab={activeSubTab}
+                operatedLimb={operatedLimb}
+              />
+            </UIErrorBoundary>
+          </div>
+        )}
       </div>
 
       {/* ========================================================================= */}
@@ -2387,10 +2699,14 @@ export default function TabBatteriaTest({
       <ValdMetricsCatalogModal
         isOpen={valdCatalogOpen}
         onClose={() => setValdCatalogOpen(false)}
-        title={`Metriche VALD Hub — ${visibleSubTabs.find((t) => t.id === activeSubTab)?.label || activeSubTab}`}
+        title={`Metriche visibili — ${visibleSubTabs.find((t) => t.id === activeSubTab)?.label || activeSubTab}`}
         patient={patient}
         testsList={testsHistory}
         testTypes={getCustomTestTypesForSubTab(activeSubTab)}
+        standardItems={standardCatalogItemsForActiveTab}
+        onToggleStandardMetric={(stdKey, makeVisible) =>
+          handleToggleStandardMetric(activeSubTab, stdKey, makeVisible)
+        }
         onTestsUpdated={(updatedTests) => {
           setTestsHistory(updatedTests);
           if (typeof onSaveTest === 'function') {

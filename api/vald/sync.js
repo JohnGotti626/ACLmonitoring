@@ -279,15 +279,15 @@ function extractSingleForceDecksTrial(trial, idx, testObj, resultDefsMap, bodyMa
       if (eccRfdEntry) coreCustomEntries.add(eccRfdEntry);
       customMetricsList.push({
         testType: 'CMJ_BILATERALE',
-        metric_name: 'Eccentric Braking RFD',
+        metric_name: eccRfdEntry?.displayName || 'Eccentric Braking RFD',
         vald_code: eccRfdEntry?.code || '',
         unit: 'N/s',
         is_bilateral_lr: true,
         metric_value: null,
         metric_value_sx: round(eccRfdPair.sx, 0),
         metric_value_dx: round(eccRfdPair.dx, 0),
-        is_hidden: false,
-        is_visible: true,
+        is_hidden: true,
+        is_visible: false,
         is_vald: true
       });
     }
@@ -295,15 +295,15 @@ function extractSingleForceDecksTrial(trial, idx, testObj, resultDefsMap, bodyMa
       if (forceZeroVelEntry) coreCustomEntries.add(forceZeroVelEntry);
       customMetricsList.push({
         testType: 'CMJ_BILATERALE',
-        metric_name: 'Force at Zero Velocity',
+        metric_name: forceZeroVelEntry?.displayName || 'Force at Zero Velocity',
         vald_code: forceZeroVelEntry?.code || '',
         unit: 'N',
         is_bilateral_lr: true,
         metric_value: null,
         metric_value_sx: round(fzvPair.sx, 0),
         metric_value_dx: round(fzvPair.dx, 0),
-        is_hidden: false,
-        is_visible: true,
+        is_hidden: true,
+        is_visible: false,
         is_vald: true
       });
     }
@@ -311,15 +311,15 @@ function extractSingleForceDecksTrial(trial, idx, testObj, resultDefsMap, bodyMa
       if (eccImpEntry) coreCustomEntries.add(eccImpEntry);
       customMetricsList.push({
         testType: 'CMJ_BILATERALE',
-        metric_name: 'Eccentric Impulse',
+        metric_name: eccImpEntry?.displayName || 'Eccentric Impulse',
         vald_code: eccImpEntry?.code || '',
         unit: 'N·s',
         is_bilateral_lr: true,
         metric_value: null,
         metric_value_sx: round(eccImpPair.sx, 1),
         metric_value_dx: round(eccImpPair.dx, 1),
-        is_hidden: false,
-        is_visible: true,
+        is_hidden: true,
+        is_visible: false,
         is_vald: true
       });
     }
@@ -405,15 +405,15 @@ function extractSingleForceDecksTrial(trial, idx, testObj, resultDefsMap, bodyMa
       if (eccImpEntry) coreCustomEntries.add(eccImpEntry);
       customMetricsList.push({
         testType: 'RSI_DROP_JUMP',
-        metric_name: 'Eccentric Impulse',
+        metric_name: eccImpEntry?.displayName || 'Eccentric Impulse',
         vald_code: eccImpEntry?.code || '',
         unit: 'N·s',
         is_bilateral_lr: true,
         metric_value: null,
         metric_value_sx: round(eccPair.sx, 1),
         metric_value_dx: round(eccPair.dx, 1),
-        is_hidden: false,
-        is_visible: true,
+        is_hidden: true,
+        is_visible: false,
         is_vald: true
       });
     }

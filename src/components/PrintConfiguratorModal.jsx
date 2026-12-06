@@ -2886,6 +2886,26 @@ function ValdMetricCard({
     [activeTestType, activeLeftKpis, tests, bodyMassKg, opSide]
   );
 
+  // Metriche VALD flaggate dall'operatore (incluse automaticamente nella scheda Report A4)
+  const autoExtraValdItems = useMemo(() => {
+    const customKpiIds = (activeCategory.kpiOptions || [])
+      .filter(
+        (opt) =>
+          (opt.id.startsWith('kpi_custom_lr::') || opt.id.startsWith('kpi_custom_scalar::')) &&
+          !activeLeftKpis.includes(opt.id)
+      )
+      .map((opt) => opt.id);
+    if (customKpiIds.length === 0) return [];
+    return customKpiIds
+      .map((kid) => resolveLeftKpiItems(activeTestType, [kid], tests, bodyMassKg, opSide)[0])
+      .filter((item) => {
+        if (!item) return false;
+        if (item.kind === 'dual_compact') return item.sx !== null || item.dx !== null;
+        if (item.kind === 'scalar') return item.value !== null;
+        return false;
+      });
+  }, [activeCategory, activeLeftKpis, activeTestType, tests, bodyMassKg, opSide]);
+
   const spanClass =
     card.colSpan === 2
       ? 'sm:col-span-2 print:col-span-2 print-col-span-2'
@@ -2925,14 +2945,16 @@ function ValdMetricCard({
                 title="Seleziona Test Clinico"
                 className="bg-transparent hover:bg-slate-100 text-slate-900 text-[10.5px] font-black border border-transparent hover:border-slate-300 focus:border-cyan-600 rounded px-0.5 py-0 focus:outline-none cursor-pointer max-w-[230px] truncate no-print"
               >
-                {orderedCategories.map((cat) => {
-                  const hasData = Boolean(testAvailabilityMap[cat.id]);
-                  return (
-                    <option key={cat.id} value={cat.id}>
-                      {hasData ? `✓ ${cat.label}` : `○ ${cat.label} (N/D)`}
-                    </option>
-                  );
-                })}
+                {orderedCategories
+                  .filter((cat) => testAvailabilityMap[cat.id] || cat.id === activeTestType)
+                  .map((cat) => {
+                    const hasData = Boolean(testAvailabilityMap[cat.id]);
+                    return (
+                      <option key={cat.id} value={cat.id}>
+                        {hasData ? `✓ ${cat.label}` : `○ ${cat.label} (N/D)`}
+                      </option>
+                    );
+                  })}
               </select>
 
               <h4 className="hidden print-only-inline text-[10.5px] font-black text-slate-900 print:text-black leading-tight">
@@ -3098,11 +3120,11 @@ function ValdMetricCard({
             onClick={() =>
               onOpenValdCatalog && onOpenValdCatalog(activeTestType, activeCategory.label)
             }
-            title="Cerca e attiva altre metriche VALD Hub archiviate per questo test"
-            className="px-1 py-0.5 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 font-bold text-[7px] flex items-center gap-0.5 cursor-pointer"
+            title="Metti o togli il flag alle metriche VALD da mostrare nel Report A4"
+            className="px-1.5 py-0.5 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 font-bold text-[7px] flex items-center gap-0.5 cursor-pointer"
           >
-            <Plus className="w-2.5 h-2.5" />
-            <span>Metriche{valdCatalogCount > 0 ? ` (${valdCatalogCount})` : ''}</span>
+            <CheckSquare className="w-2.5 h-2.5" />
+            <span>Metriche visibili{valdCatalogCount > 0 ? ` (${valdCatalogCount})` : ''}</span>
           </button>
           <button
             type="button"
@@ -3312,6 +3334,53 @@ function ValdMetricCard({
           />
         </div>
       </div>
+
+      {/* METRICHE VALD FLAGGATE AGGIUNTIVE (INCLUSE AUTOMATICAMENTE NEL REPORT A4) */}
+      {autoExtraValdItems.length > 0 && (
+        <div className="grid grid-cols-2 gap-1 pt-1 border-t border-slate-200/80">
+          {autoExtraValdItems.map((item) =>
+            item.kind === 'dual_compact' ? (
+              <div
+                key={item.id}
+                className="rounded border border-slate-200 bg-slate-50/70 print:bg-white px-1.5 py-0.5 leading-tight"
+              >
+                <div className="text-[6px] font-extrabold uppercase text-slate-600 truncate">
+                  {item.label}
+                </div>
+                <div className="flex items-center justify-between gap-1 text-[7.3px] font-mono text-slate-800">
+                  <span>
+                    SX: <strong>{item.sx !== null ? formatNum(item.sx, item.decimals) : 'N/D'}</strong>{' '}
+                    | DX: <strong>{item.dx !== null ? formatNum(item.dx, item.decimals) : 'N/D'}</strong>
+                    {item.unit ? ` ${item.unit}` : ''}
+                  </span>
+                  {item.lsi && (
+                    <span
+                      className={`font-extrabold ${
+                        item.lsi.isTargetReached ? 'text-sky-700' : 'text-amber-700'
+                      } print:text-black`}
+                    >
+                      LSI {item.lsi.lsiFormatted} • Def {item.lsi.deficitFormatted}
+                    </span>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div
+                key={item.id}
+                className="rounded border border-slate-200 bg-slate-50/70 print:bg-white px-1.5 py-0.5 leading-tight flex items-center justify-between gap-1"
+              >
+                <span className="text-[6.2px] font-extrabold uppercase text-slate-600 truncate">
+                  {item.label}
+                </span>
+                <strong className="text-[7.5px] font-mono text-slate-900">
+                  {item.value !== null ? formatNum(item.value, item.decimals) : 'N/D'}
+                  {item.unit ? ` ${item.unit}` : ''}
+                </strong>
+              </div>
+            )
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -5771,14 +5840,16 @@ function PrintConfiguratorModalInner({
                               className="w-full bg-slate-950 text-white border border-slate-700 rounded-lg p-1.5 text-[11px] font-bold"
                               title="Seleziona Test Clinico"
                             >
-                              {orderedTestCategories.map((c) => {
-                                const hasData = Boolean(testAvailabilityMap[c.id]);
-                                return (
-                                  <option key={c.id} value={c.id}>
-                                    {hasData ? `✓ ${c.label}` : `○ ${c.label} (N/D)`}
-                                  </option>
-                                );
-                              })}
+                              {orderedTestCategories
+                                .filter((c) => testAvailabilityMap[c.id] || c.id === activeType)
+                                .map((c) => {
+                                  const hasData = Boolean(testAvailabilityMap[c.id]);
+                                  return (
+                                    <option key={c.id} value={c.id}>
+                                      {hasData ? `✓ ${c.label}` : `○ ${c.label} (N/D)`}
+                                    </option>
+                                  );
+                                })}
                             </select>
 
                             {(cat.kpiOptions || []).length > 0 && (
@@ -6174,8 +6245,13 @@ function PrintConfiguratorModalInner({
                     );
                   }
 
-                  // 2. BLOCCO SCHEDA METRICA VALD / FORCEDECKS (ORDINABILE)
+                  // 2. BLOCCO SCHEDA METRICA VALD / FORCEDECKS (ORDINABILE — NASCONDE LE SCHEDE SENZA DATI)
                   if (block.type === 'metric') {
+                    const cardTestType =
+                      block.testType || inferTestTypeFromParam(block.selectedParam, block.title);
+                    if (!testAvailabilityMap[cardTestType]) {
+                      return null;
+                    }
                     return (
                       <ValdMetricCard
                         key={block.id}
@@ -6497,7 +6573,7 @@ function PrintConfiguratorModalInner({
       <ValdMetricsCatalogModal
         isOpen={Boolean(valdCatalogContext)}
         onClose={() => setValdCatalogContext(null)}
-        title={`Metriche VALD Hub — ${valdCatalogContext?.label || ''}`}
+        title={`Metriche visibili — ${valdCatalogContext?.label || ''}`}
         patient={activePatientObj}
         testsList={supabaseTests}
         testTypes={REPORT_CATEGORY_CUSTOM_KEYS[valdCatalogContext?.testType] || []}

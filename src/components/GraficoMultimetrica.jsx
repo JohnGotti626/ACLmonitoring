@@ -258,23 +258,32 @@ export default function GraficoMultimetrica({
     return [...MULTIMETRIC_CONFIG, ...dynamicItems];
   }, [rawTests, testsSignature, activeSubTab]);
 
-  // Se le metriche attive non hanno alcun valore nelle sessioni registrate, attiva automaticamente le prime metriche disponibili
+  // Se le metriche attive non appartengono al dominio corrente o non hanno dati, attiva le prime disponibili per il dominio
   useEffect(() => {
     if (rawTests.length === 0) return;
+    const domainConfigs = allMetricConfigs.filter(
+      (m) => m.isDynamicCustom || !m.categories || m.categories.includes(activeSubTab)
+    );
     const anyActiveHasData = activeMetrics.some((mId) => {
-      const def = allMetricConfigs.find((m) => m.id === mId);
+      const def = domainConfigs.find((m) => m.id === mId);
       return def && rawTests.some((t) => def.getRawValue(t, operatedLimb) !== null);
     });
     if (!anyActiveHasData) {
-      const populatedIds = allMetricConfigs
+      const populatedIds = domainConfigs
         .filter((m) => rawTests.some((t) => m.getRawValue(t, operatedLimb) !== null))
         .slice(0, 3)
         .map((m) => m.id);
       if (populatedIds.length > 0) {
         setActiveMetrics(populatedIds);
+      } else {
+        const anyIds = allMetricConfigs
+          .filter((m) => rawTests.some((t) => m.getRawValue(t, operatedLimb) !== null))
+          .slice(0, 3)
+          .map((m) => m.id);
+        if (anyIds.length > 0) setActiveMetrics(anyIds);
       }
     }
-  }, [rawTests, testsSignature, operatedLimb, allMetricConfigs]);
+  }, [rawTests, testsSignature, operatedLimb, allMetricConfigs, activeSubTab]);
 
   const toggleMetric = (id) => {
     setActiveMetrics((prev) => {
@@ -302,12 +311,19 @@ export default function GraficoMultimetrica({
     });
 
     const activeMetricDefs = allMetricConfigs.filter((m) => activeMetrics.includes(m.id));
+    // Mostra sull'asse X esclusivamente le date in cui le metriche attive hanno almeno un valore
+    const plottedSessions = rawTests.filter((t) =>
+      activeMetricDefs.some((m) => m.getRawValue(t, operatedLimb) !== null)
+    );
+    const axisSessions = plottedSessions.length > 0 ? plottedSessions : rawTests;
+    const axisNumTests = axisSessions.length;
+
     const rawSeriesByMetric = {};
     const allPlottedValues = [];
 
     activeMetricDefs.forEach((m) => {
       const validEntries = [];
-      rawTests.forEach((t, idx) => {
+      axisSessions.forEach((t, idx) => {
         const absVal = m.getRawValue(t, operatedLimb);
         if (absVal !== null && absVal !== undefined) {
           validEntries.push({
@@ -349,9 +365,9 @@ export default function GraficoMultimetrica({
       .map((m) => {
         const points = rawSeriesByMetric[m.id].map((pt) => {
           const x =
-            numTests === 1
+            axisNumTests === 1
               ? 500
-              : Math.round(startX + (pt.sessionIdx * (endX - startX)) / (numTests - 1));
+              : Math.round(startX + (pt.sessionIdx * (endX - startX)) / (axisNumTests - 1));
           const normalized = (pt.val - minVal) / span;
           const y = Math.round(bottomY - normalized * (bottomY - topY));
           return {
@@ -379,7 +395,8 @@ export default function GraficoMultimetrica({
       maxVal,
       midVal,
       validCountByMetric,
-      metricLinesData
+      metricLinesData,
+      plottedSessions: axisSessions
     };
   }, [rawTests, testsSignature, activeSubTab, viewMode, activeMetrics, operatedLimb, allMetricConfigs]);
 
@@ -399,8 +416,13 @@ export default function GraficoMultimetrica({
     );
   }
 
-  const { topY, bottomY, minVal, maxVal, midVal, validCountByMetric, metricLinesData } = chartData;
-  const chartRenderKey = `svg-${rawTests.length}-${viewMode}-${testsSignature.length}-${activeMetrics.join(',')}`;
+  const { topY, bottomY, minVal, maxVal, midVal, validCountByMetric, metricLinesData, plottedSessions } = chartData;
+  const chartRenderKey = `svg-${plottedSessions.length}-${viewMode}-${testsSignature.length}-${activeMetrics.join(',')}`;
+  const visibleLegendConfigs = allMetricConfigs.filter(
+    (m) =>
+      (validCountByMetric[m.id] || 0) > 0 &&
+      (m.isDynamicCustom || !m.categories || m.categories.includes(activeSubTab) || activeMetrics.includes(m.id))
+  );
 
   return (
     <div className="w-full bg-slate-50 border border-slate-300/60 rounded-xl p-4 shadow-none no-print break-inside-avoid">
@@ -415,8 +437,8 @@ export default function GraficoMultimetrica({
               GRAFICO MULTIMETRICA (TREND TEMPORALE)
             </h3>
             <p className="text-[11px] text-slate-600 font-semibold leading-tight">
-              Confronto storico tra {rawTests.length}{' '}
-              {rawTests.length === 1 ? 'sessione registrata' : 'sessioni registrate'} (in ordine cronologico)
+              Confronto storico tra {plottedSessions.length}{' '}
+              {plottedSessions.length === 1 ? 'sessione eseguita' : 'sessioni eseguite'} (in ordine cronologico)
             </p>
           </div>
         </div>
@@ -450,9 +472,9 @@ export default function GraficoMultimetrica({
         </div>
       </div>
 
-      {/* 2. LEGENDA METRICHE COMPATTA */}
+      {/* 2. LEGENDA METRICHE COMPATTA (solo metriche con dati reali per questo test) */}
       <div className="flex flex-wrap gap-2 mb-4">
-        {allMetricConfigs.map((m) => {
+        {visibleLegendConfigs.map((m) => {
           const isActive = activeMetrics.includes(m.id);
           const count = validCountByMetric[m.id] || 0;
           return (
@@ -578,9 +600,9 @@ export default function GraficoMultimetrica({
           )}
         </div>
 
-        {/* Etichette Asse Orizzontale: Mappa TUTTE le sessioni in ordine cronologico */}
+        {/* Etichette Asse Orizzontale: esclusivamente le date in cui questo test ha valori validi */}
         <div className="w-full flex justify-between items-center gap-2 text-xs font-mono font-bold text-slate-600 px-6 pt-2.5 border-t border-slate-300/60 overflow-x-auto">
-          {rawTests.map((t, idx) => (
+          {plottedSessions.map((t, idx) => (
             <div key={t.id || idx} className="text-center shrink-0">
               <span className="block text-slate-800 font-bold text-xs">
                 {t.session_name || t.label || `Test #${idx + 1}`}
