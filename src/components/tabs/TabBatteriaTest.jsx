@@ -15,6 +15,11 @@ import {
   Trash2,
   X,
   AlertTriangle,
+  ShieldAlert,
+  ChevronDown,
+  ChevronUp,
+  Eye,
+  Pin,
   RefreshCw,
   Link2
 } from 'lucide-react';
@@ -37,7 +42,9 @@ import {
   calculateHqRatioPercent,
   calculateLimbLsi,
   resolveOperatedLimb,
-  hideCustomMetricInSupabase
+  hideCustomMetricInSupabase,
+  detectHiddenCompensations,
+  formatCompensationsForAlertText
 } from '../../utils/testUtils';
 import {
   VALD_CALC_MODES,
@@ -49,7 +56,8 @@ import {
   syncValdTestsForPatient,
   collectValdMetricCatalogForTestType,
   fetchTeamSharedValdConfigFromCloud,
-  subscribeToTeamSharedValdConfig
+  subscribeToTeamSharedValdConfig,
+  setAthleteValdMetricVisibility
 } from '../../utils/valdSync';
 import { UIErrorBoundary } from '../UIErrorBoundary';
 
@@ -519,6 +527,7 @@ export default function TabBatteriaTest({
   activePhase,
   onSelectPhase,
   onSaveTest,
+  onUpdatePatient,
   valdConnected = false
 }) {
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -532,6 +541,10 @@ export default function TabBatteriaTest({
   const [valdCalcMode, setValdCalcMode] = useState(() => getDefaultValdCalcMode());
   const [isSyncingVald, setIsSyncingVald] = useState(false);
   const [valdSyncBanner, setValdSyncBanner] = useState('');
+  const [isRadarExpanded, setIsRadarExpanded] = useState(true);
+  const [pinningRadarAlert, setPinningRadarAlert] = useState(false);
+  const [radarBannerMsg, setRadarBannerMsg] = useState('');
+  const [unlockingMetricKey, setUnlockingMetricKey] = useState('');
   const autoValdSyncRef = React.useRef('');
   const operatedLimb = resolveOperatedLimb(patient, 'DX');
 
@@ -692,6 +705,61 @@ export default function TabBatteriaTest({
   }, [patient?.id, patientTestsSignature, patientWeightKg]);
 
   const testsHistorySignature = JSON.stringify(testsHistory);
+  const hiddenCompensations = useMemo(
+    () => detectHiddenCompensations({ ...patient, tests: testsHistory }, operatedLimb),
+    [patient, testsHistorySignature, operatedLimb]
+  );
+
+  const handleRevealRadarMetric = async (comp) => {
+    if (!comp?.unlockMetric?.testType || !comp?.unlockMetric?.metricName) return;
+    const lockKey = `${comp.unlockMetric.testType}::${comp.unlockMetric.metricName}`;
+    setUnlockingMetricKey(lockKey);
+    try {
+      const updatedTests = await setAthleteValdMetricVisibility(
+        patient,
+        testsHistory,
+        comp.unlockMetric.testType,
+        comp.unlockMetric.metricName,
+        true
+      );
+      if (Array.isArray(updatedTests)) {
+        setTestsHistory(updatedTests);
+        if (typeof onSaveTest === 'function') {
+          onSaveTest(updatedTests);
+        }
+      }
+      if (comp.subTabId) {
+        setActiveSubTab(comp.subTabId);
+      }
+      setRadarBannerMsg(`Metrica "${comp.unlockMetric.metricName}" resa visibile in tabella ✓`);
+      setTimeout(() => setRadarBannerMsg(''), 3500);
+    } catch (err) {
+      console.error('Errore sblocco metrica Radar:', err);
+    } finally {
+      setUnlockingMetricKey('');
+    }
+  };
+
+  const handlePinCompensationsToAlert = async () => {
+    if (hiddenCompensations.length === 0) return;
+    const summaryText = formatCompensationsForAlertText(hiddenCompensations);
+    setPinningRadarAlert(true);
+    try {
+      if (typeof onUpdatePatient === 'function') {
+        await onUpdatePatient({
+          ...patient,
+          alert_compenso: summaryText
+        });
+      }
+      setRadarBannerMsg('Compensi fissati in Alert Scheda (Staff) ✓');
+      setTimeout(() => setRadarBannerMsg(''), 3500);
+    } catch (err) {
+      console.error('Errore salvataggio alert_compenso:', err);
+    } finally {
+      setPinningRadarAlert(false);
+    }
+  };
+
   const linkedValdProfileId = resolvePatientValdProfileId(patient);
   const activeSubTabCatalogCount = useMemo(
     () =>
@@ -1980,6 +2048,124 @@ export default function TabBatteriaTest({
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 select-none w-full items-start">
+
+      {/* ========================================================================= */}
+      {/* RADAR COMPENSI NASCOSTI VALD (SOLO STAFF — VISIBILE SOLO SE PRESENTI)      */}
+      {/* ========================================================================= */}
+      {hiddenCompensations.length > 0 && (
+        <div className="lg:col-span-3 bg-white rounded-2xl border border-rose-200/80 shadow-xs overflow-hidden print:hidden">
+          <div className="px-4 sm:px-5 py-3 bg-gradient-to-r from-rose-50/90 via-amber-50/60 to-white border-b border-rose-100 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="p-1.5 rounded-lg bg-rose-100 text-rose-700 border border-rose-200 shrink-0">
+                <ShieldAlert className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h4 className="text-xs sm:text-sm font-black text-slate-900 tracking-tight">
+                    Radar Compensi Nascosti
+                  </h4>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-600 text-white">
+                    {hiddenCompensations.length} rilevati
+                  </span>
+                  <span className="text-[11px] font-semibold text-slate-500 hidden sm:inline">
+                    Analisi silenziosa VALD & metriche archiviate (solo Staff)
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {radarBannerMsg && (
+                <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
+                  {radarBannerMsg}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={handlePinCompensationsToAlert}
+                disabled={pinningRadarAlert}
+                title="Salva il riepilogo dei compensi in Alert Scheda per tutto il team riabilitativo"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-rose-50 text-slate-800 border border-slate-200 hover:border-rose-300 text-[11px] font-extrabold shadow-2xs transition-all cursor-pointer disabled:opacity-60"
+              >
+                <Pin className="w-3.5 h-3.5 text-rose-600" />
+                <span>{pinningRadarAlert ? 'Salvataggio...' : 'Fissa in Alert Scheda'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsRadarExpanded((prev) => !prev)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-[11px] font-bold transition-all cursor-pointer"
+              >
+                <span>{isRadarExpanded ? 'Comprimi' : 'Espandi'}</span>
+                {isRadarExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+              </button>
+            </div>
+          </div>
+
+          {isRadarExpanded && (
+            <div className="p-4 sm:p-5 grid grid-cols-1 md:grid-cols-2 gap-3.5 bg-slate-50/40">
+              {hiddenCompensations.map((comp) => {
+                const isHigh = comp.severity === 'Attenzione';
+                const lockKey = comp.unlockMetric
+                  ? `${comp.unlockMetric.testType}::${comp.unlockMetric.metricName}`
+                  : '';
+                const isUnlocking = lockKey && unlockingMetricKey === lockKey;
+                return (
+                  <div
+                    key={comp.id}
+                    className={`rounded-xl border p-3.5 bg-white flex flex-col justify-between gap-2.5 ${
+                      isHigh ? 'border-rose-200' : 'border-amber-200'
+                    }`}
+                  >
+                    <div className="space-y-1.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <h5 className="text-xs sm:text-sm font-black text-slate-900 leading-snug">
+                          {comp.title}
+                        </h5>
+                        <span
+                          className={`px-2 py-0.5 rounded-lg text-[10px] font-extrabold uppercase tracking-wide shrink-0 border ${
+                            isHigh
+                              ? 'bg-rose-50 text-rose-700 border-rose-200'
+                              : 'bg-amber-50 text-amber-800 border-amber-200'
+                          }`}
+                        >
+                          {comp.severity}
+                        </span>
+                      </div>
+                      <p className="text-xs font-bold text-slate-800 bg-slate-50 border border-slate-200/80 rounded-lg px-2.5 py-1.5 leading-relaxed">
+                        {comp.comparison}
+                      </p>
+                      <p className="text-[11px] font-medium text-slate-600 leading-relaxed">
+                        {comp.recommendation}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-100">
+                      <button
+                        type="button"
+                        onClick={() => comp.subTabId && setActiveSubTab(comp.subTabId)}
+                        className="text-[11px] font-bold text-blue-700 hover:text-blue-900 cursor-pointer"
+                      >
+                        Vai alla tabella test →
+                      </button>
+                      {comp.unlockMetric?.isHidden && (
+                        <button
+                          type="button"
+                          onClick={() => handleRevealRadarMetric(comp)}
+                          disabled={Boolean(isUnlocking)}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 text-[11px] font-extrabold transition-all cursor-pointer disabled:opacity-60"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>{isUnlocking ? 'Sblocco...' : 'Mostra metrica in tabella'}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* ========================================================================= */}
       {/* COLONNA SINISTRA (2/3): TABELLA LONGITUDINALE + GRAFICO MULTIMETRICA      */}

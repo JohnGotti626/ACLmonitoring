@@ -1222,14 +1222,9 @@ export function extractParamFromSingleTest(
     case 'quad_lsi_pct': {
       const l = parseNum(test.quadSano ?? test.iso_leg_ext_sx ?? test.legExtSX);
       const r = parseNum(test.quadOp ?? test.iso_leg_ext_dx ?? test.legExtDX);
-      let lsi = null;
-      if (l !== null && r !== null && Math.max(l, r) > 0) {
-        lsi = parseFloat(((Math.min(l, r) / Math.max(l, r)) * 100).toFixed(1));
-      } else {
-        lsi = parseNum(test.lsiQuad ?? test.lsi_quad_calculated);
-      }
+      const lsi = calcClinicalLsiSummary(l, r, effOpSide) ?? parseNum(test.lsiQuad ?? test.lsi_quad_calculated);
       if (lsi === null) return null;
-      return { isDual: false, single: lsi, unit: '%', decimals: 1, yMin: 40, yMax: 105 };
+      return { isDual: false, single: lsi, unit: '%', decimals: 1, yMin: 40, yMax: 115 };
     }
 
     // --- TEST 6: ISO PUSH LEG CURL (ISO_CURL) ---
@@ -1256,14 +1251,9 @@ export function extractParamFromSingleTest(
     case 'flex_lsi_pct': {
       const l = parseNum(test.flexSano ?? test.iso_leg_curl_sx ?? test.legCurlSX);
       const r = parseNum(test.flexOp ?? test.iso_leg_curl_dx ?? test.legCurlDX);
-      let lsi = null;
-      if (l !== null && r !== null && Math.max(l, r) > 0) {
-        lsi = parseFloat(((Math.min(l, r) / Math.max(l, r)) * 100).toFixed(1));
-      } else {
-        lsi = parseNum(test.lsiFlex ?? test.lsi_curl_calculated);
-      }
+      const lsi = calcClinicalLsiSummary(l, r, effOpSide) ?? parseNum(test.lsiFlex ?? test.lsi_curl_calculated);
       if (lsi === null) return null;
-      return { isDual: false, single: lsi, unit: '%', decimals: 1, yMin: 40, yMax: 105 };
+      return { isDual: false, single: lsi, unit: '%', decimals: 1, yMin: 40, yMax: 115 };
     }
     case 'hq_ratio_pct': {
       const fOp = parseNum(test.flexOp ?? test.iso_leg_curl_dx ?? test.legCurlDX);

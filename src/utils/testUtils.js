@@ -1723,3 +1723,505 @@ export function sortTestsByDate(tests, bodyMassOverride = null) {
     };
   });
 }
+
+function getLatestAndPrevSessions(sortedTests, hasDomainFn) {
+  const matching = sortedTests.filter(hasDomainFn);
+  if (matching.length === 0) return { latest: null, prev: null };
+  return {
+    latest: matching[matching.length - 1],
+    prev: matching.length >= 2 ? matching[matching.length - 2] : null
+  };
+}
+
+function findCustomMetricMatch(session, testTypes, nameRegex, { requireBilateral = false } = {}) {
+  if (!session?.custom_metrics) return null;
+  const types = Array.isArray(testTypes) ? testTypes : [testTypes];
+  for (const tt of types) {
+    const list = session.custom_metrics[tt];
+    if (!Array.isArray(list)) continue;
+    for (const cm of list) {
+      if (!cm?.metric_name || !nameRegex.test(cm.metric_name)) continue;
+      if (requireBilateral) {
+        const sx = toStrictNullOrNumber(cm.metric_value_sx, true);
+        const dx = toStrictNullOrNumber(cm.metric_value_dx, true);
+        if (cm.is_bilateral_lr && sx !== null && dx !== null) {
+          return { ...cm, testType: tt, sx, dx };
+        }
+      } else {
+        const val = toStrictNullOrNumber(cm.metric_value, true);
+        if (val !== null) return { ...cm, testType: tt, val };
+      }
+    }
+  }
+  return null;
+}
+
+function collectBilateralCandidates(session, testTypes, nameRegex) {
+  const results = [];
+  if (!session?.custom_metrics) return results;
+  const types = Array.isArray(testTypes) ? testTypes : [testTypes];
+  types.forEach((tt) => {
+    const list = session.custom_metrics[tt];
+    if (!Array.isArray(list)) return;
+    list.forEach((cm) => {
+      if (!cm?.metric_name || !cm.is_bilateral_lr || !nameRegex.test(cm.metric_name)) return;
+      const sx = toStrictNullOrNumber(cm.metric_value_sx, true);
+      const dx = toStrictNullOrNumber(cm.metric_value_dx, true);
+      if (sx !== null && dx !== null) {
+        results.push({ ...cm, testType: tt, sx, dx });
+      }
+    });
+  });
+  return results;
+}
+
+function pickOperatedHealthyValues(sx, dx, opLimb) {
+  const opVal = opLimb === 'SX' ? sx : dx;
+  const healthyVal = opLimb === 'SX' ? dx : sx;
+  return { opVal, healthyVal };
+}
+
+/**
+ * Motore di analisi biomeccanica silenziosa (SOLO LATO STAFF).
+ * Analizza l'ultima sessione valida per dominio rispetto all'arto operato,
+ * ispezionando sia i campi core che le metriche VALD archiviate (anche con is_hidden: true).
+ */
+export function detectHiddenCompensations(patientOrTests, operatedLimbOverride = null) {
+  const rawTests = Array.isArray(patientOrTests)
+    ? patientOrTests
+    : Array.isArray(patientOrTests?.tests)
+      ? patientOrTests.tests
+      : [];
+  if (rawTests.length === 0) return [];
+
+  const opLimb = operatedLimbOverride
+    ? resolveOperatedLimb({ ginocchio_operato: operatedLimbOverride }, 'DX')
+    : resolveOperatedLimb(Array.isArray(patientOrTests) ? {} : patientOrTests, 'DX');
+
+  const sorted = sortTestsByDate(rawTests, opLimb);
+  const compensations = [];
+
+  // ---------------------------------------------------------------------------
+  // 1. OFFLOADING IN FRENATA / ATTERRAGGIO (Braking & Landing Asymmetry)
+  // ---------------------------------------------------------------------------
+  const cmjLatest = getLatestAndPrevSessions(sorted, (t) =>
+    toStrictNullOrNumber(t.jumpHeight ?? t.jump_height_cm ?? t.altezza_salto) !== null ||
+    toStrictNullOrNumber(t.concImpulseSX ?? t.conc_impulse_sx) !== null ||
+    Boolean(t.custom_metrics?.CMJ_BILATERALE?.length)
+  ).latest;
+
+  const slCmjLatest = getLatestAndPrevSessions(sorted, (t) =>
+    toStrictNullOrNumber(t.slCmjHeightSX ?? t.sl_cmj_height_sx) !== null ||
+    toStrictNullOrNumber(t.slCmjHeightLsi ?? t.lsi_sl_cmj_height_calculated) !== null ||
+    Boolean(t.custom_metrics?.CMJ_MONOPODALICO?.length)
+  ).latest;
+
+  const djLatest = getLatestAndPrevSessions(sorted, (t) =>
+    toStrictNullOrNumber(t.djLandingPeakSX ?? t.dj_landing_peak_sx) !== null ||
+    toStrictNullOrNumber(t.rsiDropJump ?? t.djRSI ?? t.dj_rsi) !== null ||
+    Boolean(t.custom_metrics?.RSI_DROP_JUMP?.length)
+  ).latest;
+
+  const slDjLatest = getLatestAndPrevSessions(sorted, (t) =>
+    toStrictNullOrNumber(t.slDjBrakingSX ?? t.sl_dj_braking_sx) !== null ||
+    toStrictNullOrNumber(t.slDjRsiSX ?? t.sl_dj_rsi_sx) !== null ||
+    Boolean(t.custom_metrics?.SL_DROP_JUMP?.length)
+  ).latest;
+
+  const propulsiveGoodRefs = [];
+  if (cmjLatest) {
+    const cSx = toStrictNullOrNumber(cmjLatest.concImpulseSX ?? cmjLatest.conc_impulse_sx);
+    const cDx = toStrictNullOrNumber(cmjLatest.concImpulseDX ?? cmjLatest.conc_impulse_dx);
+    let cmjConcLsi = calculateLimbLsi(cSx, cDx, opLimb) ?? toStrictNullOrNumber(cmjLatest.cmjImpulseLsi);
+    if (cmjConcLsi === null) {
+      const cm = findCustomMetricMatch(cmjLatest, 'CMJ_BILATERALE', /concentric impulse/i, { requireBilateral: true });
+      if (cm) cmjConcLsi = calculateLimbLsi(Math.abs(cm.sx), Math.abs(cm.dx), opLimb);
+    }
+    if (cmjConcLsi !== null && cmjConcLsi >= 90) {
+      propulsiveGoodRefs.push({ label: `Spinta Concentrica CMJ LSI ${cmjConcLsi.toFixed(1)}%`, lsi: cmjConcLsi });
+    }
+  }
+  if (slCmjLatest) {
+    const hSx = toStrictNullOrNumber(slCmjLatest.slCmjHeightSX ?? slCmjLatest.sl_cmj_height_sx);
+    const hDx = toStrictNullOrNumber(slCmjLatest.slCmjHeightDX ?? slCmjLatest.sl_cmj_height_dx);
+    const slHsi =
+      calculateLimbLsi(hSx, hDx, opLimb) ??
+      toStrictNullOrNumber(slCmjLatest.slCmjHeightLsi ?? slCmjLatest.lsi_sl_cmj_height_calculated);
+    if (slHsi !== null && slHsi >= 90) {
+      propulsiveGoodRefs.push({ label: `SL CMJ Altezza LSI ${slHsi.toFixed(1)}%`, lsi: slHsi });
+    }
+  }
+
+  if (propulsiveGoodRefs.length > 0) {
+    const brakingFindings = [];
+    const pushBrakingFinding = (label, lsi, testType, subTabId, unlockMetric = null) => {
+      if (lsi === null || lsi >= 85) return;
+      const deficit = parseFloat((100 - lsi).toFixed(1));
+      brakingFindings.push({ label, lsi, deficit, testType, subTabId, unlockMetric });
+    };
+
+    if (cmjLatest) {
+      const sx = toStrictNullOrNumber(cmjLatest.eccBrakingSX ?? cmjLatest.ecc_braking_sx);
+      const dx = toStrictNullOrNumber(cmjLatest.eccBrakingDX ?? cmjLatest.ecc_braking_dx);
+      pushBrakingFinding(
+        'Frenata Eccentrica CMJ',
+        calculateLimbLsi(sx, dx, opLimb),
+        'CMJ_BILATERALE',
+        'CMJ_BILATERAL',
+        null
+      );
+      collectBilateralCandidates(
+        cmjLatest,
+        'CMJ_BILATERALE',
+        /eccentric deceleration impulse|eccentric braking impulse|force at zero velocity|peak landing force|eccentric impulse/i
+      ).forEach((cm) => {
+        pushBrakingFinding(
+          cm.metric_name,
+          calculateLimbLsi(Math.abs(cm.sx), Math.abs(cm.dx), opLimb),
+          'CMJ_BILATERALE',
+          'CMJ_BILATERAL',
+          { testType: 'CMJ_BILATERALE', metricName: cm.metric_name, isHidden: Boolean(cm.is_hidden) }
+        );
+      });
+    }
+
+    if (slCmjLatest) {
+      const sx = toStrictNullOrNumber(slCmjLatest.slCmjEccImpulseSX ?? slCmjLatest.sl_cmj_ecc_impulse_sx);
+      const dx = toStrictNullOrNumber(slCmjLatest.slCmjEccImpulseDX ?? slCmjLatest.sl_cmj_ecc_impulse_dx);
+      pushBrakingFinding(
+        'Impulso Eccentrico SL CMJ',
+        calculateLimbLsi(sx, dx, opLimb) ?? toStrictNullOrNumber(slCmjLatest.slCmjBrakingLsi),
+        'CMJ_MONOPODALICO',
+        'CMJ_SL',
+        null
+      );
+      collectBilateralCandidates(
+        slCmjLatest,
+        'CMJ_MONOPODALICO',
+        /eccentric deceleration impulse|eccentric braking impulse|force at zero velocity|peak landing force|eccentric impulse/i
+      ).forEach((cm) => {
+        pushBrakingFinding(
+          `${cm.metric_name} (SL CMJ)`,
+          calculateLimbLsi(Math.abs(cm.sx), Math.abs(cm.dx), opLimb),
+          'CMJ_MONOPODALICO',
+          'CMJ_SL',
+          { testType: 'CMJ_MONOPODALICO', metricName: cm.metric_name, isHidden: Boolean(cm.is_hidden) }
+        );
+      });
+    }
+
+    if (djLatest) {
+      const sx = toStrictNullOrNumber(djLatest.djLandingPeakSX ?? djLatest.dj_landing_peak_sx);
+      const dx = toStrictNullOrNumber(djLatest.djLandingPeakDX ?? djLatest.dj_landing_peak_dx);
+      pushBrakingFinding(
+        'Picco Atterraggio Drop Jump',
+        calculateLimbLsi(sx, dx, opLimb),
+        'RSI_DROP_JUMP',
+        'DJ_BILATERAL',
+        null
+      );
+      collectBilateralCandidates(
+        djLatest,
+        'RSI_DROP_JUMP',
+        /eccentric deceleration impulse|eccentric braking impulse|force at zero velocity|peak landing force|eccentric impulse/i
+      ).forEach((cm) => {
+        pushBrakingFinding(
+          `${cm.metric_name} (Drop Jump)`,
+          calculateLimbLsi(Math.abs(cm.sx), Math.abs(cm.dx), opLimb),
+          'RSI_DROP_JUMP',
+          'DJ_BILATERAL',
+          { testType: 'RSI_DROP_JUMP', metricName: cm.metric_name, isHidden: Boolean(cm.is_hidden) }
+        );
+      });
+    }
+
+    if (slDjLatest) {
+      const sx = toStrictNullOrNumber(slDjLatest.slDjBrakingSX ?? slDjLatest.sl_dj_braking_sx);
+      const dx = toStrictNullOrNumber(slDjLatest.slDjBrakingDX ?? slDjLatest.sl_dj_braking_dx);
+      pushBrakingFinding(
+        'Frenata SL Drop Jump',
+        calculateLimbLsi(sx, dx, opLimb),
+        'SL_DROP_JUMP',
+        'DJ_SL',
+        null
+      );
+      collectBilateralCandidates(
+        slDjLatest,
+        'SL_DROP_JUMP',
+        /eccentric deceleration impulse|eccentric braking impulse|force at zero velocity|peak landing force|eccentric impulse/i
+      ).forEach((cm) => {
+        pushBrakingFinding(
+          `${cm.metric_name} (SL DJ)`,
+          calculateLimbLsi(Math.abs(cm.sx), Math.abs(cm.dx), opLimb),
+          'SL_DROP_JUMP',
+          'DJ_SL',
+          { testType: 'SL_DROP_JUMP', metricName: cm.metric_name, isHidden: Boolean(cm.is_hidden) }
+        );
+      });
+    }
+
+    if (brakingFindings.length > 0) {
+      brakingFindings.sort((a, b) => b.deficit - a.deficit);
+      const worst = brakingFindings[0];
+      const refProp = propulsiveGoodRefs[0];
+      compensations.push({
+        id: 'braking_landing_offloading',
+        signature: 'braking_landing_offloading',
+        severity: worst.deficit >= 20 ? 'Attenzione' : 'Monitorare',
+        title: 'Offloading in Frenata / Atterraggio',
+        comparison: `${refProp.label} vs ${worst.label} LSI ${worst.lsi.toFixed(1)}% — Deficit ${opLimb} -${worst.deficit.toFixed(1)}%`,
+        recommendation:
+          `S&C: inserire decelerazioni eccentriche unilaterali, landing freeze su arto ${opLimb} e sovraccarico eccentrico progressivo prima di intensificare cambi di direzione.`,
+        testType: worst.testType,
+        subTabId: worst.subTabId,
+        unlockMetric: worst.unlockMetric
+      });
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 2. STRATEGIA DI EVITAMENTO DEL QUADRICIPITE NEL CMJ (Quad Avoidance)
+  // ---------------------------------------------------------------------------
+  const cmjPair = getLatestAndPrevSessions(sorted, (t) =>
+    toStrictNullOrNumber(t.jumpHeight ?? t.jump_height_cm ?? t.altezza_salto) !== null ||
+    toStrictNullOrNumber(t.contractionTime ?? t.contraction_time_ms ?? t.tempo_contrazione) !== null ||
+    Boolean(t.custom_metrics?.CMJ_BILATERALE?.length)
+  );
+
+  if (cmjPair.latest) {
+    const readCmjMetrics = (sess) => {
+      if (!sess) return {};
+      const jhStd = toStrictNullOrNumber(sess.jumpHeight ?? sess.jump_height_cm ?? sess.altezza_salto);
+      const jhCm = findCustomMetricMatch(sess, 'CMJ_BILATERALE', /^jump height/i);
+      const jh = jhStd ?? jhCm?.val ?? null;
+
+      let ctStd = toStrictNullOrNumber(sess.contractionTime ?? sess.contraction_time_ms ?? sess.tempo_contrazione);
+      const ctCm = findCustomMetricMatch(sess, 'CMJ_BILATERALE', /contraction time/i);
+      let ct = ctStd ?? ctCm?.val ?? null;
+      if (ct !== null && ct > 0 && ct <= 5) ct = ct * 1000;
+
+      const depthStd = toStrictNullOrNumber(sess.cmjDepth ?? sess.cmj_depth, true);
+      const depthCm = findCustomMetricMatch(sess, 'CMJ_BILATERALE', /countermovement depth/i);
+      const depthRaw = depthStd ?? depthCm?.val ?? null;
+      const depth = depthRaw !== null ? Math.abs(depthRaw) : null;
+
+      const rsiStd = toStrictNullOrNumber(sess.rsiCmj ?? sess.rsi_cmj ?? sess.rsi_mod);
+      const rsiCm = findCustomMetricMatch(sess, 'CMJ_BILATERALE', /rsi[-\s]?mod|flight time.*contraction|reactive strength/i);
+      const rsi = rsiStd ?? rsiCm?.val ?? null;
+
+      const hiddenCandidate =
+        (depthCm?.is_hidden && { testType: 'CMJ_BILATERALE', metricName: depthCm.metric_name, isHidden: true }) ||
+        (ctCm?.is_hidden && { testType: 'CMJ_BILATERALE', metricName: ctCm.metric_name, isHidden: true }) ||
+        (rsiCm?.is_hidden && { testType: 'CMJ_BILATERALE', metricName: rsiCm.metric_name, isHidden: true }) ||
+        null;
+
+      return { jh, ct, depth, rsi, hiddenCandidate };
+    };
+
+    const cur = readCmjMetrics(cmjPair.latest);
+    const prev = readCmjMetrics(cmjPair.prev);
+
+    const jhStableOrUp =
+      cur.jh !== null && (prev.jh === null || cur.jh >= prev.jh - 0.05);
+    const ctDeltaPct =
+      cur.ct !== null && prev.ct !== null && prev.ct > 0 ? ((cur.ct - prev.ct) / prev.ct) * 100 : null;
+    const depthDeltaPct =
+      cur.depth !== null && prev.depth !== null && prev.depth > 0 ? ((cur.depth - prev.depth) / prev.depth) * 100 : null;
+
+    const ctLengthened = (ctDeltaPct !== null && ctDeltaPct > 10) || (cur.ct !== null && cur.ct > 850);
+    const depthIncreased = depthDeltaPct !== null && depthDeltaPct > 5;
+    const rsiDroppedOrLow =
+      (cur.rsi !== null && prev.rsi !== null && cur.rsi < prev.rsi - 0.005) ||
+      (cur.rsi !== null && cur.rsi < 0.35);
+
+    const hasPrevComparison = prev.jh !== null && (ctLengthened || depthIncreased) && rsiDroppedOrLow;
+    const hasSingleSessionSlowPattern =
+      prev.jh === null && cur.ct !== null && cur.ct > 850 && cur.rsi !== null && cur.rsi < 0.35;
+
+    if (jhStableOrUp && (hasPrevComparison || hasSingleSessionSlowPattern)) {
+      const parts = [];
+      if (cur.jh !== null) {
+        const jhDiff = prev.jh !== null ? ` (${cur.jh >= prev.jh ? '+' : ''}${(cur.jh - prev.jh).toFixed(1)} cm)` : '';
+        parts.push(`Altezza CMJ ${cur.jh.toFixed(1)} cm${jhDiff}`);
+      }
+      if (cur.ct !== null) {
+        const ctPctStr = ctDeltaPct !== null ? ` (${ctDeltaPct >= 0 ? '+' : ''}${ctDeltaPct.toFixed(0)}%)` : '';
+        parts.push(`Contraction Time ${Math.round(cur.ct)} ms${ctPctStr}`);
+      }
+      if (depthIncreased && cur.depth !== null) {
+        parts.push(`Depth ${cur.depth.toFixed(1)} cm (+${depthDeltaPct.toFixed(0)}%)`);
+      }
+      if (cur.rsi !== null) {
+        parts.push(`RSI-mod ${cur.rsi.toFixed(2)} m/s`);
+      }
+
+      compensations.push({
+        id: 'cmj_quad_avoidance',
+        signature: 'cmj_quad_avoidance',
+        severity: cur.ct !== null && cur.ct > 920 && cur.rsi !== null && cur.rsi < 0.3 ? 'Attenzione' : 'Monitorare',
+        title: 'Evitamento Quadricipite nel CMJ',
+        comparison: parts.join(' vs '),
+        recommendation:
+          'S&C: ridurre la latenza di inversione con CMJ con focus stiffness, pogo jumps progressivi e lavoro di tasso di sviluppo forza quadricipitale a ginocchio flesso (45–60°).',
+        testType: 'CMJ_BILATERALE',
+        subTabId: 'CMJ_BILATERAL',
+        unlockMetric: cur.hiddenCandidate
+      });
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 3. SQUILIBRIO RAPPORTO FLESSORI / ESTENSORI (H/Q Ratio < 60% su arto operato)
+  // ---------------------------------------------------------------------------
+  const strengthLatest = getLatestAndPrevSessions(sorted, (t) =>
+    toStrictNullOrNumber(t.hqRatioPct ?? t.hq_ratio_pct) !== null ||
+    (toStrictNullOrNumber(t.quadSano ?? t.iso_leg_ext_sx) !== null &&
+      toStrictNullOrNumber(t.flexSano ?? t.iso_leg_curl_sx) !== null) ||
+    (Boolean(t.custom_metrics?.ISO_PUSH_LEG_EXT?.length) &&
+      Boolean(t.custom_metrics?.ISO_PUSH_LEG_CURL?.length))
+  ).latest;
+
+  if (strengthLatest) {
+    const qSx = toStrictNullOrNumber(strengthLatest.quadSano ?? strengthLatest.iso_leg_ext_sx ?? strengthLatest.legExtSX);
+    const qDx = toStrictNullOrNumber(strengthLatest.quadOp ?? strengthLatest.iso_leg_ext_dx ?? strengthLatest.legExtDX);
+    const fSx = toStrictNullOrNumber(strengthLatest.flexSano ?? strengthLatest.iso_leg_curl_sx ?? strengthLatest.legCurlSX);
+    const fDx = toStrictNullOrNumber(strengthLatest.flexOp ?? strengthLatest.iso_leg_curl_dx ?? strengthLatest.legCurlDX);
+
+    const { opVal: qOpStd } = pickOperatedHealthyValues(qSx, qDx, opLimb);
+    const { opVal: fOpStd } = pickOperatedHealthyValues(fSx, fDx, opLimb);
+
+    const qCm = findCustomMetricMatch(strengthLatest, 'ISO_PUSH_LEG_EXT', /peak force/i, { requireBilateral: true });
+    const fCm = findCustomMetricMatch(strengthLatest, 'ISO_PUSH_LEG_CURL', /peak force/i, { requireBilateral: true });
+    const qOp = qOpStd ?? (qCm ? pickOperatedHealthyValues(qCm.sx, qCm.dx, opLimb).opVal : null);
+    const fOp = fOpStd ?? (fCm ? pickOperatedHealthyValues(fCm.sx, fCm.dx, opLimb).opVal : null);
+
+    const hqPct =
+      calculateHqRatioPercent(qOp, fOp) ??
+      toStrictNullOrNumber(strengthLatest.hqRatioPct ?? strengthLatest.hq_ratio_pct);
+
+    if (hqPct !== null && hqPct < 60) {
+      const detail =
+        qOp !== null && fOp !== null
+          ? `H/Q Ratio ${opLimb}: ${hqPct.toFixed(1)}% (Flessori ${Math.round(fOp)} N vs Quad ${Math.round(qOp)} N — target >= 60%)`
+          : `H/Q Ratio ${opLimb}: ${hqPct.toFixed(1)}% (sotto soglia protettiva 60%)`;
+
+      compensations.push({
+        id: 'hq_ratio_imbalance',
+        signature: 'hq_ratio_imbalance',
+        severity: hqPct < 55 ? 'Attenzione' : 'Monitorare',
+        title: 'Squilibrio Rapporto Flessori/Estensori (H/Q)',
+        comparison: detail,
+        recommendation:
+          'S&C: priorità al rinforzo selettivo degli ischiocrurali (Nordic, Razor Curl, leg curl eccentrico) prima di esporre il graft a sprint ad alta velocità o decelerazioni brusche.',
+        testType: 'ISO_PUSH_LEG_CURL',
+        subTabId: 'FORZA',
+        unlockMetric: null
+      });
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 4. DEFICIT DI FORZA ESPLOSIVA PRECOCE (RFD) CON PEAK FORCE ACCETTABILE
+  // ---------------------------------------------------------------------------
+  const isoConfigs = [
+    {
+      label: 'Iso Quad 60°',
+      testType: 'ISO_PUSH_LEG_EXT',
+      sxKeys: ['quadSano', 'iso_leg_ext_sx', 'legExtSX'],
+      dxKeys: ['quadOp', 'iso_leg_ext_dx', 'legExtDX'],
+      lsiKeys: ['lsiQuad', 'lsi_quad_calculated']
+    },
+    {
+      label: 'Hamstring Prone 90°',
+      testType: 'ISO_PUSH_LEG_CURL',
+      sxKeys: ['flexSano', 'iso_leg_curl_sx', 'legCurlSX'],
+      dxKeys: ['flexOp', 'iso_leg_curl_dx', 'legCurlDX'],
+      lsiKeys: ['lsiFlex', 'lsi_curl_calculated']
+    }
+  ];
+
+  const rfdFindings = [];
+  isoConfigs.forEach((cfg) => {
+    const sess = getLatestAndPrevSessions(sorted, (t) => {
+      const hasStd = cfg.sxKeys.some((k) => toStrictNullOrNumber(t[k]) !== null);
+      const hasCm = Boolean(t.custom_metrics?.[cfg.testType]?.length);
+      return hasStd || hasCm;
+    }).latest;
+    if (!sess) return;
+
+    let sxPeak = null;
+    for (const k of cfg.sxKeys) {
+      sxPeak = toStrictNullOrNumber(sess[k]);
+      if (sxPeak !== null) break;
+    }
+    let dxPeak = null;
+    for (const k of cfg.dxKeys) {
+      dxPeak = toStrictNullOrNumber(sess[k]);
+      if (dxPeak !== null) break;
+    }
+    let peakLsi = calculateLimbLsi(sxPeak, dxPeak, opLimb);
+    if (peakLsi === null) {
+      for (const k of cfg.lsiKeys) {
+        peakLsi = toStrictNullOrNumber(sess[k]);
+        if (peakLsi !== null) break;
+      }
+    }
+    if (peakLsi === null) {
+      const pfCm = findCustomMetricMatch(sess, cfg.testType, /peak force/i, { requireBilateral: true });
+      if (pfCm) peakLsi = calculateLimbLsi(pfCm.sx, pfCm.dx, opLimb);
+    }
+
+    if (peakLsi === null || peakLsi < 85) return;
+
+    collectBilateralCandidates(
+      sess,
+      cfg.testType,
+      /rate of force development|\brfd\b|impulse/i
+    ).forEach((cm) => {
+      if (/peak force/i.test(cm.metric_name)) return;
+      const rfdLsi = calculateLimbLsi(Math.abs(cm.sx), Math.abs(cm.dx), opLimb);
+      if (rfdLsi !== null && rfdLsi < 80) {
+        const deficit = parseFloat((100 - rfdLsi).toFixed(1));
+        rfdFindings.push({
+          testLabel: cfg.label,
+          testType: cfg.testType,
+          peakLsi,
+          metricName: cm.metric_name,
+          rfdLsi,
+          deficit,
+          isHidden: Boolean(cm.is_hidden)
+        });
+      }
+    });
+  });
+
+  if (rfdFindings.length > 0) {
+    rfdFindings.sort((a, b) => b.deficit - a.deficit);
+    const worst = rfdFindings[0];
+    compensations.push({
+      id: 'iso_rfd_deficit',
+      signature: 'iso_rfd_deficit',
+      severity: worst.deficit >= 25 ? 'Attenzione' : 'Monitorare',
+      title: 'Deficit di Forza Esplosiva Precoce (RFD)',
+      comparison: `${worst.testLabel}: Peak Force LSI ${worst.peakLsi.toFixed(1)}% vs ${worst.metricName} LSI ${worst.rfdLsi.toFixed(1)}% — Deficit ${opLimb} -${worst.deficit.toFixed(1)}%`,
+      recommendation:
+        'S&C: introdurre contrazioni isometriche esplosive balistiche (intendere la massima velocità nei primi 100–200 ms) per colmare il ritardo neuromuscolare nonostante il recupero del picco massimale.',
+      testType: worst.testType,
+      subTabId: 'FORZA',
+      unlockMetric: {
+        testType: worst.testType,
+        metricName: worst.metricName,
+        isHidden: worst.isHidden
+      }
+    });
+  }
+
+  return compensations;
+}
+
+export function formatCompensationsForAlertText(compensations = []) {
+  if (!Array.isArray(compensations) || compensations.length === 0) return '';
+  return compensations
+    .map((c) => `[${c.severity.toUpperCase()}] ${c.title}: ${c.comparison}`)
+    .join(' | ');
+}

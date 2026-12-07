@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   ArrowLeft,
   Activity,
@@ -17,6 +17,7 @@ import {
   Check,
   Loader2,
   AlertTriangle,
+  ShieldAlert,
   RefreshCw,
   Link2
 } from 'lucide-react';
@@ -33,7 +34,7 @@ import {
   normalizePhaseForDb,
   formatPhaseForDisplay
 } from '../utils/phaseUtils';
-import { sortTestsByDate } from '../utils/testUtils';
+import { sortTestsByDate, detectHiddenCompensations } from '../utils/testUtils';
 import {
   fetchValdProfiles,
   matchValdProfileForPatient,
@@ -178,6 +179,11 @@ export default function PatientDetail({ patient, onBack, onUpdatePatient, valdCo
     patient?.direttive_terapista || patient?.note_operative || ''
   );
   const [savedDirectivesToast, setSavedDirectivesToast] = useState(false);
+  const hiddenCompensations = useMemo(() => detectHiddenCompensations(patient), [patient]);
+  const hasHighRiskCompensation = useMemo(
+    () => hiddenCompensations.some((c) => c.severity === 'Attenzione'),
+    [hiddenCompensations]
+  );
 
   const [editForm, setEditForm] = useState({
     nome: patient?.nome || '',
@@ -550,6 +556,23 @@ export default function PatientDetail({ patient, onBack, onUpdatePatient, valdCo
               <span className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold uppercase tracking-wider ${activeStageMeta.pillCls}`}>
                 {currentPhaseDisplay}
               </span>
+              {hiddenCompensations.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('tab2')}
+                  title="Compensi biomeccanici rilevati da VALD Radar — clicca per aprire Test & Valutazioni"
+                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-[11px] font-extrabold border transition-all cursor-pointer ${
+                    hasHighRiskCompensation
+                      ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200'
+                      : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200'
+                  }`}
+                >
+                  <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    Radar Compensi: {hiddenCompensations.length}
+                  </span>
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -792,6 +815,7 @@ export default function PatientDetail({ patient, onBack, onUpdatePatient, valdCo
               activePhase={selectedPhase}
               onSelectPhase={handlePhaseChange}
               onSaveTest={handleSaveNewTest}
+              onUpdatePatient={onUpdatePatient}
               valdConnected={valdConnected}
             />
           </UIErrorBoundary>
