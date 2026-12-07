@@ -49,6 +49,9 @@ import {
 import {
   VALD_CALC_MODES,
   VALD_CATEGORY_META,
+  isDynamicValdCategory,
+  getValdDynamicDisplayName,
+  collectDynamicValdCategories,
   getDefaultValdCalcMode,
   getSessionValdTrialsSummary,
   persistSingleValdSession,
@@ -621,6 +624,9 @@ export default function TabBatteriaTest({
 
   // Mappa la sotto-tab ai codici `test_type` di cui mostrare le metriche personalizzate
   const getCustomTestTypesForSubTab = (subTab) => {
+    if (isDynamicValdCategory(subTab)) {
+      return [subTab];
+    }
     switch (subTab) {
       case 'LSI':
         return ['SCORE_CLINICI', 'ISO_PUSH_LEG_EXT', 'ISO_PUSH_LEG_CURL'];
@@ -862,6 +868,7 @@ export default function TabBatteriaTest({
   };
 
   const subTabToValdCategory = (subTab) => {
+    if (isDynamicValdCategory(subTab)) return subTab;
     switch (subTab) {
       case 'CMJ_BILATERAL':
         return 'CMJ_BILATERALE';
@@ -923,7 +930,12 @@ export default function TabBatteriaTest({
   } = usePhaseProgress(testsHistory, selectedPhase, patient);
 
   React.useEffect(() => {
-    if (Array.isArray(allowedSubTabs) && allowedSubTabs.length > 0 && !allowedSubTabs.includes(activeSubTab)) {
+    if (
+      !isDynamicValdCategory(activeSubTab) &&
+      Array.isArray(allowedSubTabs) &&
+      allowedSubTabs.length > 0 &&
+      !allowedSubTabs.includes(activeSubTab)
+    ) {
       setActiveSubTab(allowedSubTabs[0]);
     }
   }, [allowedSubTabs, activeSubTab]);
@@ -2072,26 +2084,39 @@ export default function TabBatteriaTest({
     }));
   };
 
-  const allSubTabs = [
-    { id: 'LSI', label: '⚡ Simmetrie & LSI (%)' },
-    { id: 'FORZA', label: '🔥 Dominio della Forza' },
-    { id: 'CMJ_BILATERAL', label: '📈 CMJ Bipodalico' },
-    { id: 'CMJ_SL', label: '🦶 CMJ Monopodalico' },
-    { id: 'DJ_BILATERAL', label: '📦 Drop Jump Bipodalico' },
-    { id: 'DJ_SL', label: '⚡ SL Drop Jump' }
-  ];
+  const dynamicValdCategories = useMemo(
+    () => collectDynamicValdCategories(displayedSessions),
+    [displayedSessions, testsHistorySignature]
+  );
+
+  const allSubTabs = useMemo(
+    () => [
+      { id: 'LSI', label: '⚡ Simmetrie & LSI (%)' },
+      { id: 'FORZA', label: '🔥 Dominio della Forza' },
+      { id: 'CMJ_BILATERAL', label: '📈 CMJ Bipodalico' },
+      { id: 'CMJ_SL', label: '🦶 CMJ Monopodalico' },
+      { id: 'DJ_BILATERAL', label: '📦 Drop Jump Bipodalico' },
+      { id: 'DJ_SL', label: '⚡ SL Drop Jump' },
+      ...dynamicValdCategories.map((dynCat) => ({
+        id: dynCat,
+        label: `🧪 ${getValdDynamicDisplayName(dynCat)}`,
+        isDynamicVald: true
+      }))
+    ],
+    [dynamicValdCategories]
+  );
 
   // Nasconde completamente i test che non hanno nessuna valutazione registrata per questo atleta
   const visibleSubTabs = useMemo(() => {
     return allSubTabs.filter((tab) => {
-      if (allowedSubTabs && !allowedSubTabs.includes(tab.id)) return false;
+      if (!tab.isDynamicVald && allowedSubTabs && !allowedSubTabs.includes(tab.id)) return false;
       const anyRows = buildRowsForSubTab(tab.id, displayedSessions, {
         includeHiddenStandard: true,
         includeHiddenCustom: true
       });
       return anyRows.length > 0;
     });
-  }, [allowedSubTabs, displayedSessions, operatedLimb, selectedPhase]);
+  }, [allSubTabs, allowedSubTabs, displayedSessions, operatedLimb, selectedPhase]);
 
   React.useEffect(() => {
     if (visibleSubTabs.length > 0 && !visibleSubTabs.some((t) => t.id === activeSubTab)) {

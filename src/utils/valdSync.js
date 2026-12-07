@@ -13,6 +13,55 @@ const VALD_PROFILE_MAP_KEY = 'acl_vald_profile_map_v1';
 const VALD_CALC_MODE_KEY = 'acl_vald_calc_mode_v1';
 const VALD_TEAM_DEFAULTS_KEY = 'acl_vald_team_defaults_v1';
 
+export const VALD_DYNAMIC_PREFIX = 'VALD_DYN::';
+
+export function isDynamicValdCategory(cat) {
+  return typeof cat === 'string' && cat.startsWith(VALD_DYNAMIC_PREFIX);
+}
+
+export function getValdDynamicDisplayName(cat) {
+  if (isDynamicValdCategory(cat)) {
+    return cat.slice(VALD_DYNAMIC_PREFIX.length).trim() || 'Test VALD';
+  }
+  return VALD_CATEGORY_META[cat]?.label || String(cat || '');
+}
+
+export function getValdCategoryMeta(cat) {
+  if (!cat) return null;
+  if (VALD_CATEGORY_META[cat]) return VALD_CATEGORY_META[cat];
+  if (isDynamicValdCategory(cat)) {
+    const label = getValdDynamicDisplayName(cat);
+    return { label, module: cat, customKey: cat, isDynamic: true };
+  }
+  return null;
+}
+
+export function collectDynamicValdCategories(testsList = []) {
+  if (!Array.isArray(testsList) || testsList.length === 0) return [];
+  const cats = new Map();
+  testsList.forEach((sess) => {
+    if (sess?.custom_metrics && typeof sess.custom_metrics === 'object') {
+      Object.entries(sess.custom_metrics).forEach(([k, arr]) => {
+        const norm = normalizeTestTypeCode(k);
+        if (isDynamicValdCategory(norm) && Array.isArray(arr) && arr.length > 0) {
+          cats.set(norm.toLowerCase(), norm);
+        }
+      });
+    }
+    if (sess?.vald_trial_groups && typeof sess.vald_trial_groups === 'object') {
+      Object.entries(sess.vald_trial_groups).forEach(([k, grp]) => {
+        const norm = normalizeTestTypeCode(k);
+        if (isDynamicValdCategory(norm) && Array.isArray(grp?.trials) && grp.trials.length > 0) {
+          if (!cats.has(norm.toLowerCase())) cats.set(norm.toLowerCase(), norm);
+        }
+      });
+    }
+  });
+  return Array.from(cats.values()).sort((a, b) =>
+    getValdDynamicDisplayName(a).localeCompare(getValdDynamicDisplayName(b), 'it')
+  );
+}
+
 export const VALD_CATEGORY_META = {
   CMJ_BILATERALE: { label: 'CMJ Bipodalico', module: 'CMJ_BILATERAL', customKey: 'CMJ_BILATERALE' },
   SL_CMJ: { label: 'Single Leg CMJ', module: 'CMJ_SL', customKey: 'CMJ_MONOPODALICO' },
@@ -433,29 +482,36 @@ export function classifyForceDecksTest(testObj, trial = null) {
   }
 
   if (
-    rawType.includes('iso') ||
-    rawType.includes('knee') ||
-    rawType.includes('quad') ||
+    rawType.includes('knee flexion') ||
+    rawType.includes('leg curl') ||
     rawType.includes('hamstring') ||
-    rawType.includes('curl') ||
-    rawType.includes('nord') ||
-    rawType.includes('90:20') ||
-    rawType.includes('adduct') ||
-    rawType.includes('imtp')
+    rawType.includes('flessor') ||
+    rawType.includes('iso curl') ||
+    rawType.includes('nordic') ||
+    rawType.includes('90:20')
   ) {
-    if (
-      rawType.includes('ham') ||
-      rawType.includes('curl') ||
-      rawType.includes('flex') ||
-      rawType.includes('nord') ||
-      rawType.includes('prone')
-    ) {
-      return 'ISO_CURL';
-    }
+    return 'ISO_CURL';
+  }
+
+  if (
+    rawType.includes('knee extension') ||
+    rawType.includes('leg ext') ||
+    rawType.includes('quad') ||
+    rawType.includes('estensor') ||
+    rawType.includes('iso ext')
+  ) {
     return 'ISO_QUAD';
   }
 
-  return null;
+  const officialName = String(
+    testObj?.testTypeName ||
+      testObj?.name ||
+      testObj?.testType ||
+      testObj?.type ||
+      testObj?.abbreviation ||
+      ''
+  ).trim();
+  return officialName ? `${VALD_DYNAMIC_PREFIX}${officialName}` : null;
 }
 
 function recordImportedValdTestIds(patientId, newIds = []) {
@@ -902,7 +958,9 @@ export function computeAggregatedMetricsFromTrials(
   const sortDesc = (list) =>
     [...list].sort((a, b) => (Number(b.keyMetricValue) || -1) - (Number(a.keyMetricValue) || -1));
 
-  const isSplitCategory = ['SL_CMJ', 'SL_DJ', 'ISO_QUAD', 'ISO_CURL'].includes(category);
+  const isSplitCategory =
+    ['SL_CMJ', 'SL_DJ', 'ISO_QUAD', 'ISO_CURL'].includes(category) ||
+    enabled.some((t) => t.trialLimb === 'SX' || t.trialLimb === 'DX');
   const effectiveBestMode = mode === 'best' || (mode === 'manual' && manualStrategy === 'best');
   const effectiveTop3 = mode === 'top3_mean';
 
@@ -1066,7 +1124,7 @@ export function collectValdMetricCatalogForTestType(testsList = [], testTypes = 
           catalogMap.set(mapKey, {
             id: mapKey,
             testType: normType,
-            testLabel: TEST_TYPE_DISPLAY_LABELS[normType] || normType,
+            testLabel: TEST_TYPE_DISPLAY_LABELS[normType] || getValdDynamicDisplayName(normType),
             metricName: cleanName,
             unit: item.unit ? String(item.unit).trim() : '',
             valdCode: item.vald_code ? String(item.vald_code).trim() : '',
@@ -1209,7 +1267,7 @@ export function applyValdGroupToSession(
   const trials = Array.isArray(groupObj.trials) ? groupObj.trials : [];
 
   const computed = computeAggregatedMetricsFromTrials(cat, trials, mode, manualStrategy);
-  const customKey = VALD_CATEGORY_META[cat]?.customKey;
+  const customKey = VALD_CATEGORY_META[cat]?.customKey || (isDynamicValdCategory(cat) ? cat : null);
 
   const clearedRaw = { ...sessionObj };
   // Azzera solo i campi di questa specifica categoria prima di riscrivere il risultato ricalcolato
@@ -1307,7 +1365,7 @@ export function getSessionValdTrialsSummary(sessionObj) {
     .filter(([, g]) => Array.isArray(g?.trials) && g.trials.length > 0)
     .map(([category, g]) => ({
       category,
-      label: VALD_CATEGORY_META[category]?.label || category,
+      label: getValdDynamicDisplayName(category),
       group: g,
       totalCount: g.trials.length,
       selectedCount: g.trials.filter((t) => t.selected !== false).length
@@ -1413,7 +1471,7 @@ function stripEmptyOrMigratedValdCategory(sess, catToStrip, incomingIdsSet, pati
   delete nextGroups[catToStrip];
   nextSess.vald_trial_groups = nextGroups;
 
-  const customKey = VALD_CATEGORY_META[catToStrip]?.customKey;
+  const customKey = VALD_CATEGORY_META[catToStrip]?.customKey || (isDynamicValdCategory(catToStrip) ? catToStrip : null);
   if (customKey && nextSess.custom_metrics?.[customKey]) {
     const nextCustom = { ...nextSess.custom_metrics };
     const nonValdOnly = nextCustom[customKey].filter((m) => !m?.is_vald);
@@ -1480,7 +1538,7 @@ export async function syncValdTestsForPatient({
 
   for (const rec of records) {
     const category = rec.category;
-    if (!category || !VALD_CATEGORY_META[category]) continue;
+    if (!category || (!VALD_CATEGORY_META[category] && !isDynamicValdCategory(category))) continue;
 
     const incomingIds = Array.isArray(rec.vald_test_ids)
       ? rec.vald_test_ids
@@ -1507,7 +1565,8 @@ export async function syncValdTestsForPatient({
         let mutated = false;
         Object.keys(groups).forEach((otherCat) => {
           if (otherCat === category) return;
-          const customKeyOther = VALD_CATEGORY_META[otherCat]?.customKey;
+          const customKeyOther =
+            VALD_CATEGORY_META[otherCat]?.customKey || (isDynamicValdCategory(otherCat) ? otherCat : null);
           const otherVisMap = customKeyOther
             ? collectAthleteValdVisibilityMap(workingTests, customKeyOther)
             : null;
@@ -1579,7 +1638,8 @@ export async function syncValdTestsForPatient({
         trials: mergedTrials
       };
 
-      const customKeyForCat = VALD_CATEGORY_META[category]?.customKey;
+      const customKeyForCat =
+        VALD_CATEGORY_META[category]?.customKey || (isDynamicValdCategory(category) ? category : null);
       const athleteVisMap = customKeyForCat
         ? collectAthleteValdVisibilityMap(workingTests, customKeyForCat)
         : null;
@@ -1612,7 +1672,8 @@ export async function syncValdTestsForPatient({
         manualStrategy: 'best',
         trials: freshTrials.map((tr, i) => ({ ...tr, trialNumber: i + 1 }))
       };
-      const customKeyForCat = VALD_CATEGORY_META[category]?.customKey;
+      const customKeyForCat =
+        VALD_CATEGORY_META[category]?.customKey || (isDynamicValdCategory(category) ? category : null);
       const athleteVisMap = customKeyForCat
         ? collectAthleteValdVisibilityMap(workingTests, customKeyForCat)
         : null;

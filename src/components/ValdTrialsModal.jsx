@@ -11,6 +11,7 @@ import {
 import {
   VALD_CALC_MODES,
   VALD_CATEGORY_META,
+  getValdDynamicDisplayName,
   computeAggregatedMetricsFromTrials,
   applyValdGroupToSession
 } from '../utils/valdSync';
@@ -180,7 +181,7 @@ export default function ValdTrialsModal({
             <div className="flex flex-wrap gap-1.5 pb-2 border-b border-stone-200">
               {availableCategories.map((catId) => {
                 const isCat = catId === activeCategory;
-                const meta = VALD_CATEGORY_META[catId] || { label: catId };
+                const meta = VALD_CATEGORY_META[catId] || { label: getValdDynamicDisplayName(catId) };
                 const cnt = draftGroups[catId]?.trials?.length || 0;
                 return (
                   <button
@@ -205,7 +206,7 @@ export default function ValdTrialsModal({
             <div className="flex items-center justify-between gap-2">
               <span className="font-extrabold text-slate-800 flex items-center gap-1.5">
                 <Sliders className="w-3.5 h-3.5 text-blue-600" />
-                <span>Modalità di Calcolo ({VALD_CATEGORY_META[activeCategory]?.label || activeCategory})</span>
+                <span>Modalità di Calcolo ({getValdDynamicDisplayName(activeCategory)})</span>
               </span>
               <span className="text-[11px] font-bold text-slate-600">
                 {previewSummary?.countSelected || 0}/{previewSummary?.countTotal || 0} inclusi

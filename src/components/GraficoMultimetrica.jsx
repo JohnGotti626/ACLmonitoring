@@ -7,6 +7,7 @@ import {
   calculateLimbLsi,
   normalizeTestTypeCode
 } from '../utils/testUtils';
+import { isDynamicValdCategory } from '../utils/valdSync';
 
 const SUBTAB_CUSTOM_TYPES = {
   LSI: ['SCORE_CLINICI', 'ISO_PUSH_LEG_EXT', 'ISO_PUSH_LEG_CURL'],
@@ -146,8 +147,11 @@ export default function GraficoMultimetrica({
   }, [tests, testsSignature]);
 
   // Scopre dinamicamente tutte le metriche personalizzate VISIBILI (!is_hidden) per il dominio corrente
+  const isDynTab = isDynamicValdCategory(activeSubTab);
   const allMetricConfigs = useMemo(() => {
-    const allowedTypes = new Set(SUBTAB_CUSTOM_TYPES[activeSubTab] || []);
+    const allowedTypes = isDynTab
+      ? new Set([normalizeTestTypeCode(activeSubTab)])
+      : new Set(SUBTAB_CUSTOM_TYPES[activeSubTab] || []);
     const customDefs = new Map();
     const hiddenSet = new Set();
 
@@ -421,7 +425,9 @@ export default function GraficoMultimetrica({
   const visibleLegendConfigs = allMetricConfigs.filter(
     (m) =>
       (validCountByMetric[m.id] || 0) > 0 &&
-      (m.isDynamicCustom || !m.categories || m.categories.includes(activeSubTab) || activeMetrics.includes(m.id))
+      (isDynTab
+        ? m.isDynamicCustom
+        : m.isDynamicCustom || !m.categories || m.categories.includes(activeSubTab) || activeMetrics.includes(m.id))
   );
 
   return (

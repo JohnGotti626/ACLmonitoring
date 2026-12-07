@@ -42,6 +42,9 @@ import {
 } from '../utils/testUtils';
 import {
   VALD_CALC_MODES,
+  isDynamicValdCategory,
+  getValdDynamicDisplayName,
+  collectDynamicValdCategories,
   getDefaultValdCalcMode,
   getSessionValdTrialsSummary,
   persistSingleValdSession,
@@ -499,7 +502,9 @@ export function formatMetricLabelWithUnit(rawName, rawUnit) {
 }
 
 export function collectCustomMetricDefsForCategory(testTypeId, tests = []) {
-  const keys = REPORT_CATEGORY_CUSTOM_KEYS[testTypeId] || [];
+  const keys =
+    REPORT_CATEGORY_CUSTOM_KEYS[testTypeId] ||
+    (isDynamicValdCategory(testTypeId) ? [testTypeId] : []);
   if (keys.length === 0 || !Array.isArray(tests) || tests.length === 0) {
     return { extraMetrics: [], extraKpiOptions: [] };
   }
@@ -576,6 +581,17 @@ export function collectCustomMetricDefsForCategory(testTypeId, tests = []) {
 export function getDynamicCategory(testTypeId, tests = []) {
   const base = getTestCategoryById(testTypeId);
   const { extraMetrics, extraKpiOptions } = collectCustomMetricDefsForCategory(base.id, tests);
+  if (base.isDynamicVald) {
+    const firstMetricIds = extraMetrics.slice(0, 2).map((m) => m.id);
+    const firstKpiIds = extraKpiOptions.slice(0, 2).map((k) => k.id);
+    return {
+      ...base,
+      metrics: extraMetrics,
+      kpiOptions: extraKpiOptions,
+      defaultChartParams: firstMetricIds,
+      defaultLeftKpis: firstKpiIds
+    };
+  }
   if (extraMetrics.length === 0 && extraKpiOptions.length === 0) return base;
   return {
     ...base,
@@ -590,14 +606,21 @@ export function stripNumericTitlePrefix(titleStr) {
     .trim();
 }
 
-export function normalizeSelectedParamsForTestType(testTypeId, selectedParams, fallbackParamId) {
-  const cat = getTestCategoryById(testTypeId);
+export function normalizeSelectedParamsForTestType(
+  testTypeId,
+  selectedParams,
+  fallbackParamId,
+  tests = []
+) {
+  const cat = isDynamicValdCategory(testTypeId)
+    ? getDynamicCategory(testTypeId, tests)
+    : getTestCategoryById(testTypeId);
   const rawList =
     Array.isArray(selectedParams) && selectedParams.length > 0
       ? selectedParams
       : fallbackParamId
       ? [fallbackParamId]
-      : cat.defaultChartParams || [cat.metrics[0].id];
+      : cat.defaultChartParams || (cat.metrics[0] ? [cat.metrics[0].id] : []);
 
   const validSet = new Set(cat.metrics.map((m) => m.id));
   const unique = [];
@@ -613,15 +636,24 @@ export function normalizeSelectedParamsForTestType(testTypeId, selectedParams, f
   });
 
   if (unique.length === 0) {
-    (cat.defaultChartParams || [cat.metrics[0].id]).slice(0, 2).forEach((id) => {
-      if (validSet.has(id) && !unique.includes(id)) unique.push(id);
+    const fallbackList = cat.defaultChartParams?.length
+      ? cat.defaultChartParams
+      : cat.metrics[0]
+      ? [cat.metrics[0].id]
+      : [];
+    fallbackList.slice(0, 2).forEach((id) => {
+      if ((validSet.has(id) || parseCustomChartParamId(id)) && !unique.includes(id)) {
+        unique.push(id);
+      }
     });
   }
   return unique;
 }
 
-export function normalizeLeftKpisForTestType(testTypeId, leftKpis) {
-  const cat = getTestCategoryById(testTypeId);
+export function normalizeLeftKpisForTestType(testTypeId, leftKpis, tests = []) {
+  const cat = isDynamicValdCategory(testTypeId)
+    ? getDynamicCategory(testTypeId, tests)
+    : getTestCategoryById(testTypeId);
   const options = cat.kpiOptions || [];
   const validSet = new Set(options.map((k) => k.id));
   const rawList =
@@ -644,20 +676,42 @@ export function normalizeLeftKpisForTestType(testTypeId, leftKpis) {
   });
   if (unique.length === 0) {
     (cat.defaultLeftKpis || options.slice(0, 2).map((o) => o.id)).forEach((id) => {
-      if (validSet.has(id) && !unique.includes(id)) unique.push(id);
+      if ((validSet.has(id) || parseCustomKpiId(id)) && !unique.includes(id)) {
+        unique.push(id);
+      }
     });
   }
   return unique;
 }
 
 export function getTestCategoryById(testTypeId) {
-  return REPORT_TEST_CATEGORIES.find((c) => c.id === testTypeId) || REPORT_TEST_CATEGORIES[0];
+  const staticMatch = REPORT_TEST_CATEGORIES.find((c) => c.id === testTypeId);
+  if (staticMatch) return staticMatch;
+  if (isDynamicValdCategory(testTypeId)) {
+    const label = getValdDynamicDisplayName(testTypeId);
+    return {
+      id: testTypeId,
+      label,
+      shortLabel: label,
+      iconKey: 'Activity',
+      citationKey: 'cmj',
+      isDynamicVald: true,
+      metrics: [],
+      kpiOptions: [],
+      defaultChartParams: [],
+      defaultLeftKpis: []
+    };
+  }
+  return REPORT_TEST_CATEGORIES[0];
 }
 
 export function inferTestTypeFromParam(paramId, fallbackTitle = '') {
   if (paramId) {
     const customParsed = parseCustomChartParamId(paramId);
     if (customParsed) {
+      if (isDynamicValdCategory(customParsed.customTestType)) {
+        return customParsed.customTestType;
+      }
       const ownerByCustom = Object.entries(REPORT_CATEGORY_CUSTOM_KEYS).find(([, ks]) =>
         ks.includes(customParsed.customTestType)
       );
@@ -711,7 +765,7 @@ export function getMetricMeta(testTypeId, paramId, tests = []) {
       customUnit: ''
     };
   }
-  const cat = getTestCategoryById(testTypeId);
+  const cat = getDynamicCategory(testTypeId, tests);
   return cat.metrics.find((m) => m.id === paramId) || cat.metrics[0];
 }
 
@@ -2817,7 +2871,8 @@ function ValdMetricCard({
     () =>
       collectValdMetricCatalogForTestType(
         tests,
-        REPORT_CATEGORY_CUSTOM_KEYS[activeTestType] || [],
+        REPORT_CATEGORY_CUSTOM_KEYS[activeTestType] ||
+          (isDynamicValdCategory(activeTestType) ? [activeTestType] : []),
         opSide
       ).length,
     [tests, activeTestType, opSide]
@@ -2828,14 +2883,15 @@ function ValdMetricCard({
       normalizeSelectedParamsForTestType(
         activeTestType,
         card.selectedParams,
-        card.selectedParam
+        card.selectedParam,
+        tests
       ),
-    [activeTestType, card.selectedParams, card.selectedParam]
+    [activeTestType, card.selectedParams, card.selectedParam, tests]
   );
 
   const activeLeftKpis = useMemo(
-    () => normalizeLeftKpisForTestType(activeTestType, card.leftKpis),
-    [activeTestType, card.leftKpis]
+    () => normalizeLeftKpisForTestType(activeTestType, card.leftKpis, tests),
+    [activeTestType, card.leftKpis, tests]
   );
 
   const anySupportsLimb = useMemo(
@@ -2852,7 +2908,8 @@ function ValdMetricCard({
   const IconComp = card.icon || ICON_BY_KEY[card.iconKey || activeCategory.iconKey] || Activity;
 
   const orderedCategories = useMemo(() => {
-    return [...REPORT_TEST_CATEGORIES].sort((a, b) => {
+    const dynCats = collectDynamicValdCategories(tests).map((id) => getDynamicCategory(id, tests));
+    return [...REPORT_TEST_CATEGORIES, ...dynCats].sort((a, b) => {
       const aHas = testAvailabilityMap[a.id] ? 1 : 0;
       const bHas = testAvailabilityMap[b.id] ? 1 : 0;
       return bHas - aHas;
@@ -4426,15 +4483,20 @@ function PrintConfiguratorModalInner({
             if (seenCmj) return;
             seenCmj = true;
           }
-          const cat = getTestCategoryById(inferredType);
+          const cat = getDynamicCategory(inferredType, Array.isArray(patObj?.tests) ? patObj.tests : []);
           const normalizedParams = normalizeSelectedParamsForTestType(
             cat.id,
             b.selectedParams,
-            b.selectedParam || matchDefault?.selectedParam
+            b.selectedParam || matchDefault?.selectedParam,
+            Array.isArray(patObj?.tests) ? patObj.tests : []
           );
-          const normalizedLeftKpis = normalizeLeftKpisForTestType(cat.id, b.leftKpis);
+          const normalizedLeftKpis = normalizeLeftKpisForTestType(
+            cat.id,
+            b.leftKpis,
+            Array.isArray(patObj?.tests) ? patObj.tests : []
+          );
           const anyLimb = normalizedParams.some(
-            (pidItem) => getMetricMeta(cat.id, pidItem)?.supportsLimb
+            (pidItem) => getMetricMeta(cat.id, pidItem, Array.isArray(patObj?.tests) ? patObj.tests : [])?.supportsLimb
           );
           const cleanedTitle = stripNumericTitlePrefix(b.title);
           const isGenericOldTitle =
@@ -4832,22 +4894,92 @@ function PrintConfiguratorModalInner({
     headerMeta.latoLesione || activePatientObj?.lato_lesione || activePatientObj?.injured_side
   );
 
+  // Test dinamici VALD_DYN::* rilevati dalle valutazioni dell'atleta
+  const dynamicReportCategories = useMemo(() => {
+    const dynIds = collectDynamicValdCategories(supabaseTests);
+    return dynIds.map((dynId) => getDynamicCategory(dynId, supabaseTests));
+  }, [supabaseTests]);
+
+  const allAvailableReportCategories = useMemo(
+    () => [...REPORT_TEST_CATEGORIES, ...dynamicReportCategories],
+    [dynamicReportCategories]
+  );
+
   // Mappa disponibilità dati reali per ciascuna categoria di Test (Step 1)
   const testAvailabilityMap = useMemo(() => {
     const map = {};
-    REPORT_TEST_CATEGORIES.forEach((cat) => {
+    allAvailableReportCategories.forEach((cat) => {
       map[cat.id] = hasRecordedDataForTestType(cat.id, supabaseTests, bodyMassKg, operatedSide);
     });
     return map;
-  }, [supabaseTests, bodyMassKg, operatedSide]);
+  }, [allAvailableReportCategories, supabaseTests, bodyMassKg, operatedSide]);
 
   const orderedTestCategories = useMemo(() => {
-    return [...REPORT_TEST_CATEGORIES].sort((a, b) => {
+    return [...allAvailableReportCategories].sort((a, b) => {
       const aHas = testAvailabilityMap[a.id] ? 1 : 0;
       const bHas = testAvailabilityMap[b.id] ? 1 : 0;
       return bHas - aHas;
     });
-  }, [testAvailabilityMap]);
+  }, [allAvailableReportCategories, testAvailabilityMap]);
+
+  const dismissedDynCatsRef = useRef(new Set());
+
+  // Auto-genera una ValdMetricCard configurabile per ogni test dinamico VALD_DYN::* eseguito dall'atleta
+  useEffect(() => {
+    if (!isOpen || dynamicReportCategories.length === 0) return;
+    setReportBlocks((prev) => {
+      if (!Array.isArray(prev) || prev.length === 0) return prev;
+      const existingTypes = new Set(
+        prev.filter((b) => b.type === 'metric').map((b) => b.testType)
+      );
+      const missingDynCards = dynamicReportCategories
+        .filter(
+          (cat) =>
+            !existingTypes.has(cat.id) &&
+            !dismissedDynCatsRef.current.has(cat.id) &&
+            testAvailabilityMap[cat.id]
+        )
+        .map((cat) => {
+          const initialMetrics = normalizeSelectedParamsForTestType(
+            cat.id,
+            cat.defaultChartParams,
+            cat.metrics[0]?.id,
+            supabaseTests
+          );
+          const initialLeftKpis = normalizeLeftKpisForTestType(
+            cat.id,
+            cat.defaultLeftKpis,
+            supabaseTests
+          );
+          return {
+            id: `vald-dyn-${cat.id}`,
+            type: 'metric',
+            testType: cat.id,
+            title: stripNumericTitlePrefix(cat.label),
+            iconKey: cat.iconKey || 'Activity',
+            citationKey: cat.citationKey || 'cmj',
+            selectedParam: initialMetrics[0],
+            selectedParams: initialMetrics,
+            leftKpis: initialLeftKpis,
+            limbMode: 'BOTH',
+            colSpan: 1,
+            isVisible: true
+          };
+        });
+      if (missingDynCards.length === 0) return prev;
+      const next = [...prev];
+      const insertIdx = next.findIndex(
+        (b) => b.type === 'checklist' || b.type === 'workloads' || b.type === 'final_comment' || b.type === 'bibliography'
+      );
+      if (insertIdx >= 0) {
+        next.splice(insertIdx, 0, ...missingDynCards);
+      } else {
+        next.push(...missingDynCards);
+      }
+      latestReportBlocksRef.current = next;
+      return next;
+    });
+  }, [isOpen, dynamicReportCategories, testAvailabilityMap, supabaseTests]);
 
   if (!isOpen) return null;
 
@@ -4948,6 +5080,10 @@ function PrintConfiguratorModalInner({
   };
 
   const handleRemoveBlock = (blockId) => {
+    const target = reportBlocks.find((b) => b.id === blockId);
+    if (target?.testType && isDynamicValdCategory(target.testType)) {
+      dismissedDynCatsRef.current.add(target.testType);
+    }
     persistBlocks(reportBlocks.filter((b) => b.id !== blockId));
   };
 
@@ -4975,13 +5111,18 @@ function PrintConfiguratorModalInner({
 
   // Step 1: Cambio Test -> aggiorna titolo pulito, attiva fino a 2 metriche grafico e KPI sx indipendenti
   const handleCardTestTypeChange = (cardId, newTestType) => {
-    const cat = getTestCategoryById(newTestType);
+    const cat = getDynamicCategory(newTestType, supabaseTests);
     const initialMetrics = normalizeSelectedParamsForTestType(
       cat.id,
       cat.defaultChartParams,
-      cat.metrics[0]?.id
+      cat.metrics[0]?.id,
+      supabaseTests
     );
-    const initialLeftKpis = normalizeLeftKpisForTestType(cat.id, cat.defaultLeftKpis);
+    const initialLeftKpis = normalizeLeftKpisForTestType(
+      cat.id,
+      cat.defaultLeftKpis,
+      supabaseTests
+    );
 
     persistBlocks(
       reportBlocks.map((b) =>
@@ -5012,7 +5153,8 @@ function PrintConfiguratorModalInner({
         const current = normalizeSelectedParamsForTestType(
           activeType,
           b.selectedParams,
-          b.selectedParam
+          b.selectedParam,
+          supabaseTests
         );
 
         let nextList;
@@ -5043,7 +5185,7 @@ function PrintConfiguratorModalInner({
       reportBlocks.map((b) => {
         if (b.id !== cardId) return b;
         const activeType = b.testType || inferTestTypeFromParam(b.selectedParam, b.title);
-        const current = normalizeLeftKpisForTestType(activeType, b.leftKpis);
+        const current = normalizeLeftKpisForTestType(activeType, b.leftKpis, supabaseTests);
         let nextList;
         if (current.includes(kpiId)) {
           if (current.length <= 1) return b; // Almeno 1 KPI nel pannello sinistro
@@ -5841,11 +5983,13 @@ function PrintConfiguratorModalInner({
                         const activeParams = normalizeSelectedParamsForTestType(
                           activeType,
                           block.selectedParams,
-                          block.selectedParam
+                          block.selectedParam,
+                          supabaseTests
                         );
                         const activeLeftKpis = normalizeLeftKpisForTestType(
                           activeType,
-                          block.leftKpis
+                          block.leftKpis,
+                          supabaseTests
                         );
                         const anyLimb = activeParams.some(
                           (pid) => getMetricMeta(activeType, pid, supabaseTests)?.supportsLimb
@@ -6596,7 +6740,12 @@ function PrintConfiguratorModalInner({
         title={`Metriche visibili — ${valdCatalogContext?.label || ''}`}
         patient={activePatientObj}
         testsList={supabaseTests}
-        testTypes={REPORT_CATEGORY_CUSTOM_KEYS[valdCatalogContext?.testType] || []}
+        testTypes={
+          REPORT_CATEGORY_CUSTOM_KEYS[valdCatalogContext?.testType] ||
+          (isDynamicValdCategory(valdCatalogContext?.testType)
+            ? [valdCatalogContext.testType]
+            : [])
+        }
         onTestsUpdated={(updatedTests) => {
           setSupabaseTests(updatedTests);
           if (typeof onPatientReportSaved === 'function' && activePatientObj?.id) {

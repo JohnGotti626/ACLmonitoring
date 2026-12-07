@@ -18,7 +18,11 @@ export const MODULE_TO_TEST_TYPE = {
 
 export function normalizeTestTypeCode(modOrType) {
   if (!modOrType) return 'CMJ_BILATERALE';
-  return MODULE_TO_TEST_TYPE[modOrType] || String(modOrType).toUpperCase();
+  const raw = String(modOrType).trim();
+  if (/^vald_dyn::/i.test(raw)) {
+    return `VALD_DYN::${raw.slice('vald_dyn::'.length).trim()}`;
+  }
+  return MODULE_TO_TEST_TYPE[raw] || raw.toUpperCase();
 }
 
 /**
