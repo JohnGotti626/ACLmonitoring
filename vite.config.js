@@ -1,11 +1,12 @@
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 
 function attachValdApiMiddleware(middlewares) {
   const routes = {
     '/api/vald/test-connection': () => import('./api/vald/test-connection.js'),
     '/api/vald/profiles': () => import('./api/vald/profiles.js'),
-    '/api/vald/sync': () => import('./api/vald/sync.js')
+    '/api/vald/sync': () => import('./api/vald/sync.js'),
+    '/api/patient-portal': () => import('./api/patient-portal.js')
   };
 
   middlewares.use(async (req, res, next) => {
@@ -57,12 +58,21 @@ function valdApiVitePlugin() {
 }
 
 // https://vitejs.dev/config/
-export default defineConfig({
-  plugins: [react(), valdApiVitePlugin()],
-  server: {
-    port: 3000,
-    host: true,
-    allowedHosts: true,
-    open: true
-  }
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), '');
+  Object.entries(env).forEach(([k, v]) => {
+    if (process.env[k] === undefined) {
+      process.env[k] = v;
+    }
+  });
+
+  return {
+    plugins: [react(), valdApiVitePlugin()],
+    server: {
+      port: 3000,
+      host: true,
+      allowedHosts: true,
+      open: true
+    }
+  };
 });

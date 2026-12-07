@@ -15,6 +15,7 @@ import SqlViewerModal from './components/SqlViewerModal';
 import PrintConfiguratorModal from './components/PrintConfiguratorModal';
 import ValdSettingsModal from './components/ValdSettingsModal';
 import { checkValdConnectionStatus } from './utils/valdSync';
+import { getStoredClientPortalAuth } from './utils/patientPortalApi';
 import { BibliografiaView } from './components/ModalLibreriaScientifica';
 import { X, Save, AlertTriangle } from 'lucide-react';
 import { supabase } from './lib/supabase';
@@ -26,7 +27,8 @@ import {
 } from './lib/supabaseSync';
 
 function MainApp() {
-  const { user, role, onStaffRoute } = useAuth();
+  const { user, role, session, loading: authLoading, onStaffRoute } = useAuth();
+  const isStaffAuthorized = Boolean(session && user && ['ADMIN', 'STAFF'].includes(role));
   const [currentView, setCurrentView] = useState(() => {
     const params = new URLSearchParams(window.location.search);
     const hash = window.location.hash || '';
@@ -51,12 +53,12 @@ function MainApp() {
   const [dbErrorBanner, setDbErrorBanner] = useState('');
 
   useEffect(() => {
-    if (role !== 'patient' && !onStaffRoute) {
+    if (isStaffAuthorized && !onStaffRoute) {
       checkValdConnectionStatus().then((status) => {
         if (status && typeof status === 'object') setValdStatus(status);
       });
     }
-  }, [role, onStaffRoute]);
+  }, [isStaffAuthorized, onStaffRoute]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -73,10 +75,10 @@ function MainApp() {
       return;
     }
     // Priorità assoluta Dashboard Operatore per Staff / ADMIN anche al rientro da Magic Link/OAuth
-    if (role !== 'patient' && (hash.includes('access_token=') || hash.includes('type=magiclink'))) {
+    if (isStaffAuthorized && (hash.includes('access_token=') || hash.includes('type=magiclink'))) {
       setCurrentView('dashboard');
     }
-  }, [role, onStaffRoute]);
+  }, [role, isStaffAuthorized, onStaffRoute]);
 
   const [patients, setPatients] = useState([]);
   const [selectedPatient, setSelectedPatient] = useState(null);
@@ -97,12 +99,13 @@ function MainApp() {
   };
 
   useEffect(() => {
-    if (!onStaffRoute) {
+    if (isStaffAuthorized && !onStaffRoute && currentView !== 'client-portal') {
       fetchPatientsFromCloud();
     }
-  }, [role, onStaffRoute]);
+  }, [isStaffAuthorized, onStaffRoute, currentView]);
 
   useEffect(() => {
+    if (!supabase || !isStaffAuthorized || onStaffRoute) return;
     const channel = supabase
       .channel('public:pazienti')
       .on(
@@ -117,7 +120,7 @@ function MainApp() {
     return () => {
       supabase.removeChannel(channel);
     };
-  }, []);
+  }, [isStaffAuthorized, onStaffRoute]);
 
   const [showNewPatientModal, setShowNewPatientModal] = useState(false);
   const [newPatientForm, setNewPatientForm] = useState({
@@ -238,16 +241,9 @@ function MainApp() {
     await fetchPatientsFromCloud();
   };
 
-  if (onStaffRoute) {
-    return <StaffAccessView />;
-  }
-
-  if (currentView === 'client-portal' || (role === 'patient' && !isStaffInviteFlowActive())) {
+  if (currentView === 'client-portal' || (role === 'patient' && !isStaffInviteFlowActive() && !onStaffRoute)) {
     const params = new URLSearchParams(window.location.search);
-    let savedPatientId = null;
-    try {
-      savedPatientId = localStorage.getItem('acl_client_patient_id');
-    } catch (_) {}
+    const storedPortalAuth = getStoredClientPortalAuth();
 
     let tokenPatientId = null;
     const rawToken = params.get('token');
@@ -262,12 +258,11 @@ function MainApp() {
     }
 
     const urlPatientId =
-      params.get('patientId') || tokenPatientId || user?.user_metadata?.patient_id || savedPatientId;
-    if (urlPatientId) {
-      try {
-        localStorage.setItem('acl_client_patient_id', String(urlPatientId));
-      } catch (_) {}
-    }
+      params.get('patientId') ||
+      storedPortalAuth.patientId ||
+      tokenPatientId ||
+      user?.user_metadata?.patient_id ||
+      null;
 
     const urlPatientName = params.get('name');
     const matchedPatient =
@@ -279,10 +274,26 @@ function MainApp() {
     return (
       <ClientPortal
         patient={matchedPatient}
-        isSimulation={role !== 'patient'}
-        onExitSimulation={role !== 'patient' ? () => setCurrentView('dashboard') : undefined}
+        isSimulation={isStaffAuthorized}
+        onExitSimulation={isStaffAuthorized ? () => setCurrentView('dashboard') : undefined}
       />
     );
+  }
+
+  if (onStaffRoute) {
+    return <StaffAccessView />;
+  }
+
+  if (authLoading) {
+    return (
+      <div className="min-h-screen bg-[#faf9f6] flex items-center justify-center p-6 text-slate-700 text-xs font-extrabold">
+        Verifica sessione Staff in corso...
+      </div>
+    );
+  }
+
+  if (!isStaffAuthorized) {
+    return <StaffAccessView />;
   }
 
   return (

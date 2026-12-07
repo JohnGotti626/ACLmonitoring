@@ -16,10 +16,10 @@ export default function StaffAccessView() {
   const {
     session,
     loading,
+    authError,
     sendStaffMagicLink,
     loginStaffWithPassword,
-    promoteCurrentSessionToStaff,
-    enterStaffDirectAccess
+    promoteCurrentSessionToStaff
   } = useAuth();
 
   const [authMode, setAuthMode] = useState('magic'); // 'magic' | 'password'
@@ -238,19 +238,19 @@ export default function StaffAccessView() {
           </form>
         )}
 
-        <div className="pt-3 border-t border-stone-200 space-y-2 text-center">
-          <button
-            type="button"
-            onClick={enterStaffDirectAccess}
-            className="w-full py-2.5 px-4 rounded-xl bg-stone-100 hover:bg-stone-200 text-slate-800 border border-stone-300 font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer"
-          >
-            <ShieldCheck className="w-4 h-4 text-blue-600" />
-            <span>Accesso Rapido Dispositivo Staff (Clinica)</span>
-          </button>
+        {authError && (
+          <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+            <span>{authError}</span>
+          </div>
+        )}
+
+        <div className="pt-3 border-t border-stone-200 text-center">
           <p className="text-[11px] text-slate-500 leading-snug">
-            L&apos;accesso tramite <span className="font-mono font-bold">/staff</span> abilita
-            automaticamente il ruolo operatore anche per account precedentemente usati in Vista
-            Cliente.
+            Accesso riservato agli operatori autorizzati in{' '}
+            <span className="font-mono font-bold">public.staff_users</span> tramite{' '}
+            <span className="font-mono font-bold">/staff</span> (sessione persistente su questo
+            dispositivo).
           </p>
         </div>
       </div>

@@ -10,11 +10,17 @@ import {
   maskIdentifier,
   readRequestJsonBody,
   getValdAccessToken,
-  valdApiFetch
+  valdApiFetch,
+  verifyStaffBearerToken
 } from '../_valdCore.js';
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
+
+  const auth = await verifyStaffBearerToken(req);
+  if (!auth.ok) {
+    return res.status(auth.status).json({ ok: false, error: auth.error });
+  }
 
   if (req.method === 'GET') {
     try {

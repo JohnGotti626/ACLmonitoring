@@ -170,14 +170,7 @@ export function setDefaultValdCalcMode(mode, syncCloud = true) {
 
   if (!syncCloud || !isSupabaseConfigured || !supabase) return;
 
-  // Persistenza condivisa su Supabase (vald_integrations.vald_calc_mode + fallback custom_metric_definitions)
-  supabase
-    .from('vald_integrations')
-    .update({ vald_calc_mode: mode, updated_at: new Date().toISOString() })
-    .eq('id', 'default')
-    .then(() => {})
-    .catch(() => {});
-
+  // Persistenza condivisa su Supabase in `custom_metric_definitions` (vald_integrations è riservata solo a service_role)
   supabase
     .from('custom_metric_definitions')
     .upsert(
@@ -249,11 +242,24 @@ async function callValdBackend(action, { method = 'GET', body = null } = {}) {
   let primaryResp = null;
   let primaryErr = null;
 
+  let accessToken = '';
+  if (supabase?.auth?.getSession) {
+    try {
+      const { data } = await supabase.auth.getSession();
+      accessToken = data?.session?.access_token || '';
+    } catch (_) {}
+  }
+
+  const headers = {};
+  if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+  if (body) headers['Content-Type'] = 'application/json';
+
   try {
     primaryResp = await fetch(apiUrl, {
       method,
       credentials: 'same-origin',
-      ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {})
+      ...(Object.keys(headers).length > 0 ? { headers } : {}),
+      ...(body ? { body: JSON.stringify(body) } : {})
     });
     const ct = (primaryResp.headers.get('content-type') || '').toLowerCase();
     if (ct.includes('application/json')) {
@@ -733,20 +739,6 @@ export async function fetchTeamSharedValdConfigFromCloud() {
     }
   } catch (_) {}
 
-  try {
-    const { data: valdRow, error: valdErr } = await supabase
-      .from('vald_integrations')
-      .select('vald_calc_mode')
-      .eq('id', 'default')
-      .maybeSingle();
-    if (!valdErr && valdRow?.vald_calc_mode) {
-      const m = String(valdRow.vald_calc_mode).trim();
-      if (m === 'best' || m === 'top3_mean' || m === 'manual') {
-        cloudCalcMode = m;
-      }
-    }
-  } catch (_) {}
-
   if (nextDefaultsMap !== null) {
     try {
       localStorage.setItem(VALD_TEAM_DEFAULTS_KEY, JSON.stringify(nextDefaultsMap));
@@ -774,13 +766,6 @@ export function subscribeToTeamSharedValdConfig(onUpdate) {
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'custom_metric_definitions' },
-      () => {
-        fetchTeamSharedValdConfigFromCloud().then(onUpdate).catch(() => {});
-      }
-    )
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'vald_integrations' },
       () => {
         fetchTeamSharedValdConfigFromCloud().then(onUpdate).catch(() => {});
       }

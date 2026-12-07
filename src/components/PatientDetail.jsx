@@ -41,6 +41,7 @@ import {
   resolvePatientValdProfileId,
   setCachedValdProfileId
 } from '../utils/valdSync';
+import { generateSignedPatientPortalLink } from '../utils/patientPortalApi';
 
 export async function copyTextToClipboard(text) {
   if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
@@ -388,66 +389,15 @@ export default function PatientDetail({ patient, onBack, onUpdatePatient, valdCo
     setIsGeneratingMagicLink(true);
 
     try {
-      try {
-        localStorage.setItem('acl_client_patient_id', String(patient.id));
-      } catch (_) {}
-
-      const shareUrl = buildPatientMagicLinkUrl(patient);
-
-      // Copia subito negli appunti mentre siamo nel contesto dell'evento click utente
+      const generated = await generateSignedPatientPortalLink(patient);
+      const shareUrl = generated.url;
       await copyTextToClipboard(shareUrl);
-
-      // Verifica connessione / record su Supabase e, se presente l'email, invia anche l'OTP Magic Link
-      if (isSupabaseConfigured) {
-        const { error: lookupError } = await supabase
-          .from('pazienti')
-          .select('id')
-          .eq('id', patient.id)
-          .maybeSingle();
-
-        if (lookupError) {
-          console.error('❌ [MagicLink] Errore verifica paziente su Supabase:', lookupError);
-          triggerMagicLinkToast(
-            'error',
-            `Errore di connessione a Supabase (${lookupError.message}). Link locale comunque copiato.`
-          );
-          return;
-        }
-
-        if (emailTrimmed) {
-          const { error: otpError } = await supabase.auth.signInWithOtp({
-            email: emailTrimmed,
-            options: {
-              shouldCreateUser: false,
-              emailRedirectTo: shareUrl,
-              data: {
-                role: 'patient',
-                patient_id: patient.id
-              }
-            }
-          });
-
-          if (otpError) {
-            console.warn(
-              'ℹ️ [MagicLink] signInWithOtp(shouldCreateUser:false) warning, fallback al Magic Link con token:',
-              otpError.message
-            );
-          } else {
-            triggerMagicLinkToast(
-              'success',
-              `Magic Link copiato negli appunti e inviato a ${emailTrimmed}!`
-            );
-            return;
-          }
-        }
-      }
-
-      triggerMagicLinkToast('success', 'Magic Link copiato negli appunti!');
+      triggerMagicLinkToast('success', 'Link firmato Diario Mobile copiato negli appunti ✓');
     } catch (err) {
-      console.error('❌ [MagicLink] Errore generazione/copia Magic Link:', err);
+      console.error('❌ [MagicLink] Errore generazione/copia link firmato:', err);
       triggerMagicLinkToast(
         'error',
-        err?.message || 'Errore durante la generazione del Magic Link.'
+        err?.message || 'Errore durante la generazione del link firmato.'
       );
     } finally {
       setIsGeneratingMagicLink(false);

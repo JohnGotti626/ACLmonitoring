@@ -5,7 +5,8 @@ import {
   resolveValdCredentials,
   readRequestJsonBody,
   valdApiFetch,
-  fetchForceDecksResultDefinitions
+  fetchForceDecksResultDefinitions,
+  verifyStaffBearerToken
 } from '../_valdCore.js';
 
 function numOrNull(v) {
@@ -1015,6 +1016,11 @@ export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   if (req.method !== 'POST' && req.method !== 'GET') {
     return res.status(405).json({ ok: false, error: 'Method Not Allowed' });
+  }
+
+  const auth = await verifyStaffBearerToken(req);
+  if (!auth.ok) {
+    return res.status(auth.status).json({ ok: false, error: auth.error });
   }
 
   try {

@@ -7,16 +7,57 @@ import {
   Trash2,
   Check,
   Zap,
-  Layers
+  Layers,
+  Copy,
+  Send,
+  Smartphone,
+  Loader2
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { getPhaseMeta } from '../../utils/phaseUtils';
+import { generateSignedPatientPortalLink } from '../../utils/patientPortalApi';
 
 export default function TabDirettiveOperative({ patient, onSaveDirectives, onChangePhase }) {
   const { role } = useAuth();
   const isAdmin = role === 'ADMIN';
 
   const [savedSuccessMsg, setSavedSuccessMsg] = useState('');
+  const [waLinkLoading, setWaLinkLoading] = useState(false);
+  const [waLinkError, setWaLinkError] = useState('');
+
+  const handleCopyWhatsAppLink = async () => {
+    if (!patient?.id) return;
+    setWaLinkLoading(true);
+    setWaLinkError('');
+    try {
+      const res = await generateSignedPatientPortalLink(patient);
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(res.url);
+      }
+      showSuccessFeedback('Link WhatsApp firmato copiato negli appunti ✓');
+    } catch (err) {
+      setWaLinkError(err?.message || 'Errore generazione link WhatsApp.');
+    } finally {
+      setWaLinkLoading(false);
+    }
+  };
+
+  const handleSendWhatsApp = async () => {
+    if (!patient?.id) return;
+    setWaLinkLoading(true);
+    setWaLinkError('');
+    try {
+      const res = await generateSignedPatientPortalLink(patient);
+      if (res?.whatsappUrl) {
+        window.open(res.whatsappUrl, '_blank', 'noopener,noreferrer');
+      }
+      showSuccessFeedback('Link firmato pronto per invio su WhatsApp ✓');
+    } catch (err) {
+      setWaLinkError(err?.message || 'Errore apertura WhatsApp.');
+    } finally {
+      setWaLinkLoading(false);
+    }
+  };
 
   const phasesList = [
     {
@@ -302,6 +343,47 @@ export default function TabDirettiveOperative({ patient, onSaveDirectives, onCha
           <span>{savedSuccessMsg}</span>
         </div>
       )}
+
+      {/* BLOCCO 0: LINK DIRETTO WHATSAPP FIRMATO (PORTALE PAZIENTE PWA) */}
+      <div className="p-4 rounded-xl bg-emerald-50/80 border border-emerald-200 shadow-none flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-start gap-2.5">
+          <div className="p-2 rounded-xl bg-emerald-600 text-white shrink-0">
+            <Smartphone className="w-4 h-4" />
+          </div>
+          <div>
+            <h3 className="text-slate-900 font-bold text-sm">
+              Accesso Diretto Paziente (Link WhatsApp Firmato)
+            </h3>
+            <p className="text-slate-600 text-xs font-medium leading-snug">
+              Genera un link HMAC-SHA256 personale senza password per il Diario Carichi mobile e l&apos;installazione su schermata Home.
+            </p>
+            {waLinkError && (
+              <p className="text-xs font-bold text-rose-700 mt-1">{waLinkError}</p>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            disabled={waLinkLoading || !patient?.id}
+            onClick={handleCopyWhatsAppLink}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-emerald-50 text-emerald-900 border border-emerald-300 font-bold text-xs transition-all cursor-pointer disabled:opacity-60"
+          >
+            {waLinkLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Copy className="w-3.5 h-3.5" />}
+            <span>Copia Link WhatsApp</span>
+          </button>
+          <button
+            type="button"
+            disabled={waLinkLoading || !patient?.id}
+            onClick={handleSendWhatsApp}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs transition-all cursor-pointer disabled:opacity-60"
+          >
+            <Send className="w-3.5 h-3.5" />
+            <span>Invia su WhatsApp</span>
+          </button>
+        </div>
+      </div>
 
       {/* BLOCCO 1: FASE RIABILITATIVA */}
       <div className="p-4 rounded-xl bg-stone-50 border border-stone-300/70 shadow-none space-y-2.5">

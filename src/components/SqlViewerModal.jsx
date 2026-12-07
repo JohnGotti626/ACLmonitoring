@@ -7,10 +7,11 @@ export default function SqlViewerModal({ isOpen, onClose }) {
   if (!isOpen) return null;
 
   const sqlScript = `-- ====================================================================
--- SCRIPT SQL SUPABASE DEFINITIVO
--- 1. STAFF_USERS & RLS
+-- SCRIPT SQL SUPABASE DEFINITIVO (ARCHITETTURA SICURA A DUE CANALI)
+-- 1. STAFF_USERS & RLS STRICT (NESSUN BYPASS ANONIMO)
 -- 2. METRICHE DINAMICHE PERSONALIZZATE (custom_metric_definitions & patient_custom_metrics)
--- 3. SESSIONI REPORT & DIRETTIVE PAZIENTE
+-- 3. CHIUSURA VALD_INTEGRATIONS (SOLO service_role LATO SERVER)
+-- 4. CARDIO_LOGS & TABELLE CLINICHE (SOLO is_admin_or_therapist() AUTENTICATO)
 -- ====================================================================
 
 -- 1. Tabella staff_users e abilitazione RLS
@@ -25,7 +26,7 @@ ALTER TABLE public.staff_users ADD COLUMN IF NOT EXISTS user_id UUID DEFAULT NUL
 ALTER TABLE public.staff_users ADD COLUMN IF NOT EXISTS role TEXT DEFAULT 'staff';
 ALTER TABLE public.staff_users ENABLE ROW LEVEL SECURITY;
 
--- 2. Inserisci le email dei terapisti autorizzati
+-- 2. Inserisci le email iniziali dei terapisti autorizzati
 INSERT INTO public.staff_users (email) VALUES
     ('ceresoli.andrea@gmail.com'),
     ('andreagotti96@outlook.it'),
@@ -34,7 +35,7 @@ INSERT INTO public.staff_users (email) VALUES
     ('nasattialice@gmail.com')
 ON CONFLICT (email) DO NOTHING;
 
--- 3. Funzione di controllo RLS per lo staff autorizzato
+-- 3. Funzione di controllo RLS per lo staff autenticato (nessun bypass auth.uid() IS NULL)
 CREATE OR REPLACE FUNCTION public.is_admin_or_therapist()
 RETURNS boolean
 LANGUAGE plpgsql
@@ -43,9 +44,9 @@ SET search_path = ''
 AS $$
 BEGIN
     RETURN (
-        (SELECT auth.uid()) IS NULL
-        OR EXISTS (
-            SELECT 1 FROM public.staff_users 
+        (SELECT auth.uid()) IS NOT NULL
+        AND EXISTS (
+            SELECT 1 FROM public.staff_users
             WHERE LOWER(email) = LOWER((SELECT auth.email()))
         )
     );
@@ -68,14 +69,16 @@ ALTER FUNCTION public.is_admin() SET search_path = '';
 
 REVOKE EXECUTE ON FUNCTION public.is_admin_or_therapist() FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION public.is_admin() FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.is_admin_or_therapist() TO anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.is_admin() TO anon, authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.is_admin_or_therapist() FROM anon;
+REVOKE EXECUTE ON FUNCTION public.is_admin() FROM anon;
+GRANT EXECUTE ON FUNCTION public.is_admin_or_therapist() TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.is_admin() TO authenticated, service_role;
 
 DROP POLICY IF EXISTS "staff_users_access_policy" ON public.staff_users;
 CREATE POLICY "staff_users_access_policy"
     ON public.staff_users
     FOR SELECT
-    TO anon, authenticated
+    TO authenticated
     USING (
         LOWER(email) = LOWER((SELECT auth.email()))
         OR (SELECT public.is_admin_or_therapist())
@@ -109,12 +112,11 @@ CREATE POLICY "staff_users_self_upsert_update"
 -- 4. SISTEMA DI METRICHE DINAMICHE E PERSONALIZZATE PER TEST CLINICI
 -- ====================================================================
 
--- 4.1 Tabella per i suggerimenti globali delle metriche per tipo di test e preferiti team VALD
 CREATE TABLE IF NOT EXISTS public.custom_metric_definitions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    test_type TEXT NOT NULL, -- es. 'CMJ_BILATERALE', 'ISO_PUSH_LEG_EXT'
-    metric_name TEXT NOT NULL, -- es. 'Angolo Flessione Ginocchio'
-    unit TEXT, -- es. 'gradi', 'N/m', 'cm', '%'
+    test_type TEXT NOT NULL,
+    metric_name TEXT NOT NULL,
+    unit TEXT,
     is_default_team BOOLEAN DEFAULT FALSE,
     created_at TIMESTAMPTZ DEFAULT NOW(),
     UNIQUE(test_type, metric_name)
@@ -123,7 +125,6 @@ CREATE TABLE IF NOT EXISTS public.custom_metric_definitions (
 ALTER TABLE public.custom_metric_definitions
     ADD COLUMN IF NOT EXISTS is_default_team BOOLEAN DEFAULT FALSE;
 
--- 4.2 Tabella per i valori misurati sui singoli pazienti
 CREATE TABLE IF NOT EXISTS public.patient_custom_metrics (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     patient_id UUID NOT NULL REFERENCES public.pazienti(id) ON DELETE CASCADE,
@@ -143,7 +144,6 @@ CREATE INDEX IF NOT EXISTS idx_custom_metric_defs_test_type
 CREATE INDEX IF NOT EXISTS idx_patient_custom_metrics_patient_test
     ON public.patient_custom_metrics(patient_id, test_type);
 
--- 4.3 Abilita RLS e consenti lettura/scrittura allo staff autorizzato
 ALTER TABLE public.custom_metric_definitions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.patient_custom_metrics ENABLE ROW LEVEL SECURITY;
 
@@ -151,7 +151,7 @@ DROP POLICY IF EXISTS "staff_custom_metric_definitions_all" ON public.custom_met
 CREATE POLICY "staff_custom_metric_definitions_all"
     ON public.custom_metric_definitions
     FOR ALL
-    TO anon, authenticated
+    TO authenticated
     USING ((SELECT public.is_admin_or_therapist()))
     WITH CHECK ((SELECT public.is_admin_or_therapist()));
 
@@ -159,11 +159,10 @@ DROP POLICY IF EXISTS "staff_patient_custom_metrics_all" ON public.patient_custo
 CREATE POLICY "staff_patient_custom_metrics_all"
     ON public.patient_custom_metrics
     FOR ALL
-    TO anon, authenticated
+    TO authenticated
     USING ((SELECT public.is_admin_or_therapist()))
     WITH CHECK ((SELECT public.is_admin_or_therapist()));
 
--- Seed iniziale suggerimenti metriche cliniche personalizzate comuni
 INSERT INTO public.custom_metric_definitions (test_type, metric_name, unit) VALUES
     ('ISO_PUSH_LEG_EXT', 'Angolo Flessione Ginocchio', 'gradi'),
     ('ISO_PUSH_LEG_EXT', 'RFD 0-100ms Quadricipite SX', 'N/s'),
@@ -186,7 +185,8 @@ DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'pazienti') THEN
         ALTER TABLE public.pazienti
-            ADD COLUMN IF NOT EXISTS fase_attuale TEXT DEFAULT NULL,
+            ADD COLUMN IF NOT EXISTS fase_attuale TEXT DEFAULT 'Fase 1',
+            ADD COLUMN IF NOT EXISTS fase_riabilitativa TEXT DEFAULT 'Fase 1',
             ADD COLUMN IF NOT EXISTS direttive_terapista TEXT DEFAULT NULL,
             ADD COLUMN IF NOT EXISTS custom_metrics_template JSONB DEFAULT '{}'::jsonb,
             ADD COLUMN IF NOT EXISTS vald_profile_id TEXT DEFAULT NULL;
@@ -203,6 +203,7 @@ BEGIN
     END IF;
 END $$;
 
+-- Credenziali integrazione VALD Hub: RISERVATA ESCLUSIVAMENTE A service_role LATO SERVER
 CREATE TABLE IF NOT EXISTS public.vald_integrations (
     id TEXT PRIMARY KEY DEFAULT 'default',
     client_id TEXT NOT NULL,
@@ -218,12 +219,67 @@ ALTER TABLE public.vald_integrations
 ALTER TABLE public.vald_integrations ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "staff_vald_integrations_all" ON public.vald_integrations;
-CREATE POLICY "staff_vald_integrations_all"
-    ON public.vald_integrations
+REVOKE ALL ON public.vald_integrations FROM anon, authenticated;
+
+-- ====================================================================
+-- 6. CARDIO BUILDER MULTI-BLOCCO (cardio_logs) & CHIUSURA RLS CLINICHE
+-- ====================================================================
+CREATE TABLE IF NOT EXISTS public.cardio_logs (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    session_id TEXT DEFAULT NULL,
+    patient_id TEXT NOT NULL,
+    patient_email TEXT DEFAULT NULL,
+    session_date DATE NOT NULL DEFAULT CURRENT_DATE,
+    block_order INTEGER NOT NULL DEFAULT 1,
+    modality TEXT NOT NULL CHECK (modality IN ('continuo', 'ripetute')),
+    exercise_note TEXT DEFAULT NULL,
+    duration_min NUMERIC DEFAULT NULL,
+    distance_km NUMERIC DEFAULT NULL,
+    calculated_pace TEXT DEFAULT NULL,
+    calculated_speed_kmh NUMERIC DEFAULT NULL,
+    sets INTEGER DEFAULT NULL,
+    work_per_set TEXT DEFAULT NULL,
+    rest_time TEXT DEFAULT NULL,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_cardio_logs_patient_date
+    ON public.cardio_logs(patient_id, session_date DESC);
+
+ALTER TABLE public.cardio_logs ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "cardio_logs_access_policy" ON public.cardio_logs;
+DROP POLICY IF EXISTS "staff_cardio_logs_all" ON public.cardio_logs;
+CREATE POLICY "staff_cardio_logs_all"
+    ON public.cardio_logs
     FOR ALL
-    TO anon, authenticated
+    TO authenticated
     USING ((SELECT public.is_admin_or_therapist()))
-    WITH CHECK ((SELECT public.is_admin_or_therapist()));`;
+    WITH CHECK ((SELECT public.is_admin_or_therapist()));
+
+-- Chiusura RLS diretta per tutte le altre tabelle cliniche
+DO $$
+DECLARE
+    tbl TEXT;
+    pol RECORD;
+BEGIN
+    FOREACH tbl IN ARRAY ARRAY['pazienti', 'evaluations', 'workout_logs', 'audit_logs']
+    LOOP
+        IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = tbl) THEN
+            EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', tbl);
+            FOR pol IN
+                SELECT policyname FROM pg_policies WHERE schemaname = 'public' AND tablename = tbl
+            LOOP
+                EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', pol.policyname, tbl);
+            END LOOP;
+            EXECUTE format(
+                'CREATE POLICY %I ON public.%I FOR ALL TO authenticated USING ((SELECT public.is_admin_or_therapist())) WITH CHECK ((SELECT public.is_admin_or_therapist()))',
+                'staff_' || tbl || '_all',
+                tbl
+            );
+        END IF;
+    END LOOP;
+END $$;`;
 
   const handleCopy = () => {
     navigator.clipboard.writeText(sqlScript);

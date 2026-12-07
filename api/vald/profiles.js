@@ -4,7 +4,8 @@ import {
   VALD_DYNAMO_BASE,
   formatDetailedFetchError,
   resolveValdCredentials,
-  valdApiFetch
+  valdApiFetch,
+  verifyStaffBearerToken
 } from '../_valdCore.js';
 
 function normalizeProfileRecord(raw) {
@@ -41,6 +42,11 @@ export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   if (req.method !== 'GET') {
     return res.status(405).json({ ok: false, error: 'Method Not Allowed' });
+  }
+
+  const auth = await verifyStaffBearerToken(req);
+  if (!auth.ok) {
+    return res.status(auth.status).json({ ok: false, error: auth.error });
   }
 
   try {

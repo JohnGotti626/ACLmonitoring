@@ -1,29 +1,41 @@
 import { createClient } from '@supabase/supabase-js';
 
-// Estrazione URL e ANON KEY dalle variabili di ambiente Vite
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || 'https://jvuinqtpnubsozrnamze.supabase.co';
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_Fxas-EXPeF_KXZtu9lj6eg_6Snfm6zY';
+// Estrazione URL e ANON KEY esclusivamente dalle variabili di ambiente Vite
+const supabaseUrl = String(import.meta.env?.VITE_SUPABASE_URL || '').trim();
+const supabaseAnonKey = String(import.meta.env?.VITE_SUPABASE_ANON_KEY || '').trim();
 
-// Controllo di sicurezza sulle chiavi Supabase: segnala se le variabili d'ambiente non sono configurate
 if (!supabaseUrl || !supabaseAnonKey) {
-  console.error('❌ ERRORE CRITICO SUPABASE: VITE_SUPABASE_URL o VITE_SUPABASE_ANON_KEY non definite o non valide! Impossibile connettersi al Cloud Supabase.');
+  console.error(
+    '❌ ERRORE SUPABASE CONFIG: definisci VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY nelle variabili d’ambiente.'
+  );
 }
 
 export const isSupabaseConfigured = Boolean(
-  supabaseUrl && 
-  supabaseAnonKey &&
-  !supabaseUrl.includes('your-supabase-project-url')
+  supabaseUrl &&
+    supabaseAnonKey &&
+    supabaseUrl.startsWith('http') &&
+    !supabaseUrl.includes('your-supabase-project-url')
 );
 
-// Inizializzazione unificata del client Supabase Cloud
-export const supabase = createClient(supabaseUrl, supabaseAnonKey);
+// Inizializzazione del client Supabase Cloud con sessione persistente reale
+export const supabase = isSupabaseConfigured
+  ? createClient(supabaseUrl, supabaseAnonKey, {
+      auth: {
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: true
+      }
+    })
+  : null;
 
 /**
  * Registra un evento di audit log su Supabase
  */
 export async function createAuditLog({ userId, userEmail, role, event, details = {} }) {
   const timestamp = new Date().toISOString();
-  console.log(`[AUDIT LOG ${timestamp}] Event: ${event} | User: ${userEmail} (${role})`, details);
+  if (!isSupabaseConfigured || !supabase) {
+    return { success: false, error: new Error('Supabase non configurato') };
+  }
 
   try {
     const { data, error } = await supabase.from('audit_logs').insert([

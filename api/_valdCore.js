@@ -109,21 +109,159 @@ export function clearEncryptedCredentialsCookie(res) {
   res.setHeader('Set-Cookie', parts.join('; '));
 }
 
-function getSupabaseServerConfig() {
+export function getSupabaseAdminConfig() {
   const url = String(
     process.env.SUPABASE_URL ||
       process.env.VITE_SUPABASE_URL ||
       process.env.NEXT_PUBLIC_SUPABASE_URL ||
       ''
   ).trim();
-  const key = String(
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-      process.env.VITE_SUPABASE_ANON_KEY ||
+  const serviceRoleKey = String(process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  const anonKey = String(
+    process.env.VITE_SUPABASE_ANON_KEY ||
       process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
       ''
   ).trim();
-  if (!url || !url.startsWith('http') || !key) return { url: '', key: '' };
-  return { url: url.replace(/\/+$/, ''), key };
+  const effectiveKey = serviceRoleKey || anonKey;
+  return {
+    url: url && url.startsWith('http') ? url.replace(/\/+$/, '') : '',
+    serviceRoleKey,
+    anonKey,
+    effectiveKey
+  };
+}
+
+function getSupabaseServerConfig() {
+  const { url, effectiveKey } = getSupabaseAdminConfig();
+  if (!url || !effectiveKey) return { url: '', key: '' };
+  return { url, key: effectiveKey };
+}
+
+export async function supabaseServiceFetch(restPath, options = {}) {
+  const { url, serviceRoleKey, effectiveKey } = getSupabaseAdminConfig();
+  const apiKey = options.requireServiceRole ? serviceRoleKey : effectiveKey;
+  if (!url || !apiKey) {
+    throw new Error(
+      options.requireServiceRole
+        ? 'Configurazione server incompleta: SUPABASE_SERVICE_ROLE_KEY mancante.'
+        : 'Configurazione Supabase lato server mancante.'
+    );
+  }
+  const cleanPath = String(restPath || '').replace(/^\/+/, '');
+  return fetch(`${url}/${cleanPath}`, {
+    method: options.method || 'GET',
+    headers: {
+      apikey: apiKey,
+      Authorization: `Bearer ${options.bearerToken || apiKey}`,
+      Accept: 'application/json',
+      ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(options.headers || {})
+    },
+    ...(options.body !== undefined
+      ? { body: typeof options.body === 'string' ? options.body : JSON.stringify(options.body) }
+      : {}),
+    signal: AbortSignal.timeout(options.timeoutMs || 10000)
+  });
+}
+
+export async function verifyStaffBearerToken(req) {
+  const authHeader = String(req?.headers?.authorization || req?.headers?.Authorization || '').trim();
+  const token = authHeader.toLowerCase().startsWith('bearer ')
+    ? authHeader.slice(7).trim()
+    : '';
+
+  if (!token) {
+    return {
+      ok: false,
+      status: 401,
+      error: 'Autenticazione Staff richiesta (token JWT mancante).'
+    };
+  }
+
+  const { url, serviceRoleKey, anonKey } = getSupabaseAdminConfig();
+  const verifyApiKey = anonKey || serviceRoleKey;
+  if (!url || !verifyApiKey) {
+    return {
+      ok: false,
+      status: 500,
+      error: 'Configurazione Supabase server incompleta per la verifica JWT.'
+    };
+  }
+
+  try {
+    const userResp = await fetch(`${url}/auth/v1/user`, {
+      method: 'GET',
+      headers: {
+        apikey: verifyApiKey,
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/json'
+      },
+      signal: AbortSignal.timeout(8000)
+    });
+
+    if (!userResp.ok) {
+      return {
+        ok: false,
+        status: 401,
+        error: 'Sessione Staff non valida o scaduta. Effettua nuovamente il login.'
+      };
+    }
+
+    const authUser = await userResp.json().catch(() => null);
+    const email = String(authUser?.email || '').trim().toLowerCase();
+    if (!email) {
+      return {
+        ok: false,
+        status: 401,
+        error: 'Token utente privo di indirizzo email verificato.'
+      };
+    }
+
+    // Controlla appartenenza reale su public.staff_users (usa service_role se presente, altrimenti il JWT stesso)
+    const dbKey = serviceRoleKey || verifyApiKey;
+    const dbAuthBearer = serviceRoleKey || token;
+    const staffResp = await fetch(
+      `${url}/rest/v1/staff_users?email=ilike.${encodeURIComponent(email)}&select=email,role,user_id`,
+      {
+        method: 'GET',
+        headers: {
+          apikey: dbKey,
+          Authorization: `Bearer ${dbAuthBearer}`,
+          Accept: 'application/json'
+        },
+        signal: AbortSignal.timeout(8000)
+      }
+    );
+
+    if (!staffResp.ok) {
+      return {
+        ok: false,
+        status: 403,
+        error: 'Impossibile verificare i privilegi Staff su public.staff_users.'
+      };
+    }
+
+    const rows = await staffResp.json().catch(() => []);
+    const matched = Array.isArray(rows)
+      ? rows.find((r) => String(r?.email || '').trim().toLowerCase() === email)
+      : null;
+
+    if (!matched) {
+      return {
+        ok: false,
+        status: 403,
+        error: 'Accesso negato: questo account non appartiene al team Staff autorizzato.'
+      };
+    }
+
+    return { ok: true, user: authUser, email, staffRecord: matched, token };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 500,
+      error: formatDetailedFetchError(err, 'Errore verifica sessione Staff')
+    };
+  }
 }
 
 async function readCredentialsFromSupabase() {

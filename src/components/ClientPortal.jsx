@@ -30,6 +30,13 @@ import {
   Sparkles
 } from 'lucide-react';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import {
+  getStoredClientPortalAuth,
+  loadSignedPatientPortalData,
+  insertSignedPatientLogs,
+  updateSignedPatientLog,
+  deleteSignedPatientLog
+} from '../utils/patientPortalApi';
 import LogoN from './LogoN';
 import CardioBuilder, {
   isCardioBlockValid,
@@ -556,6 +563,9 @@ export default function ClientPortal({
   const [authError, setAuthError] = useState('');
   const [sendingOtp, setSendingOtp] = useState(false);
   const [sessionUser, setSessionUser] = useState(null);
+  const [portalAuth] = useState(() => getStoredClientPortalAuth());
+  const [remotePatientData, setRemotePatientData] = useState(null);
+  const [portalAccessError, setPortalAccessError] = useState('');
 
   // Navigazione Interna Smartphone: 'log' (Crea/Modifica Pacchetto Giorno) | 'history' (Il Mio Storico per Giornate)
   const [activeSection, setActiveSection] = useState('log');
@@ -611,9 +621,9 @@ export default function ClientPortal({
     return () => window.removeEventListener('beforeinstallprompt', handler);
   }, []);
 
-  // Controlla la sessione Supabase al caricamento (rientro da Magic Link)
+  // Controlla la sessione Supabase al caricamento (rientro da Magic Link / Simulazione Staff)
   useEffect(() => {
-    if (!isSupabaseConfigured) return;
+    if (!isSupabaseConfigured || !supabase) return;
 
     supabase.auth.getSession().then(({ data: { session } }) => {
       if (session?.user) {
@@ -632,17 +642,38 @@ export default function ClientPortal({
     return () => subscription?.unsubscribe();
   }, []);
 
-  const targetPatientId = patient?.id || sessionUser?.user_metadata?.patient_id || null;
-  const targetPatientName = patient?.nome
-    ? `${patient.nome} ${patient.cognome || ''}`
+  const targetPatientId =
+    patient?.id || portalAuth?.patientId || sessionUser?.user_metadata?.patient_id || null;
+  const portalSig = String(portalAuth?.sig || '').trim();
+  const isSignedPortalMode = !effectiveSimMode && Boolean(targetPatientId && portalSig);
+  const activePatient = effectiveSimMode ? patient : remotePatientData || patient;
+  const targetPatientName = activePatient?.nome
+    ? `${activePatient.nome} ${activePatient.cognome || ''}`
     : sessionUser?.email || 'Atleta LCA';
-  const injuredSide = (patient?.lato_lesione || '').toLowerCase();
+  const injuredSide = (activePatient?.lato_lesione || '').toLowerCase();
 
-  // Carica lo storico da Supabase ('workout_logs') con sincronizzazione Realtime
+  // Carica lo storico: tramite /api/patient-portal firmato per i clienti, oppure query diretta solo se isSimulation === true
   const fetchMyWorkoutLogs = async (silent = false) => {
     if (!silent) setLoadingLogs(true);
     try {
-      if (isSupabaseConfigured && targetPatientId) {
+      if (isSignedPortalMode) {
+        const res = await loadSignedPatientPortalData(targetPatientId, portalSig);
+        setPortalAccessError('');
+        if (res?.patient) {
+          setRemotePatientData(res.patient);
+        }
+        const rawLogs = Array.isArray(res?.workout_logs) ? res.workout_logs : [];
+        const normalized = rawLogs.map(normalizeWorkoutLog);
+        setWorkoutLogs(normalized);
+        const localKey = `acl_workout_logs_${targetPatientId || 'default'}`;
+        try {
+          localStorage.setItem(localKey, JSON.stringify(normalized));
+        } catch {}
+        if (!silent) setLoadingLogs(false);
+        return;
+      }
+
+      if (effectiveSimMode && isSupabaseConfigured && supabase && targetPatientId) {
         const { data, error } = await supabase
           .from('workout_logs')
           .select('*')
@@ -665,10 +696,13 @@ export default function ClientPortal({
       const savedLocal = localStorage.getItem(localKey);
       if (savedLocal) {
         setWorkoutLogs(JSON.parse(savedLocal).map(normalizeWorkoutLog));
-      } else if (Array.isArray(patient?.workout_logs)) {
-        setWorkoutLogs(patient.workout_logs.map(normalizeWorkoutLog));
+      } else if (Array.isArray(activePatient?.workout_logs)) {
+        setWorkoutLogs(activePatient.workout_logs.map(normalizeWorkoutLog));
       }
     } catch (err) {
+      if (isSignedPortalMode && err?.message) {
+        setPortalAccessError(err.message);
+      }
       console.error('Errore caricamento workout_logs:', err);
     } finally {
       if (!silent) setLoadingLogs(false);
@@ -676,11 +710,18 @@ export default function ClientPortal({
   };
 
   useEffect(() => {
-    if (!effectiveSimMode && !sessionUser && !targetPatientId) return;
+    if (!effectiveSimMode && !sessionUser && !(targetPatientId && portalSig)) return;
 
     fetchMyWorkoutLogs();
 
-    if (!isSupabaseConfigured || !targetPatientId) return;
+    if (isSignedPortalMode) {
+      const interval = setInterval(() => {
+        fetchMyWorkoutLogs(true);
+      }, 8000);
+      return () => clearInterval(interval);
+    }
+
+    if (!effectiveSimMode || !isSupabaseConfigured || !supabase || !targetPatientId) return;
 
     const channel = supabase
       .channel(`client_portal_logs_${targetPatientId}`)
@@ -697,7 +738,7 @@ export default function ClientPortal({
       clearInterval(interval);
       supabase.removeChannel(channel);
     };
-  }, [targetPatientId, sessionUser, effectiveSimMode]);
+  }, [targetPatientId, portalSig, isSignedPortalMode, sessionUser, effectiveSimMode]);
 
   // Raggruppamento allenamenti per GIORNATA ('YYYY-MM-DD')
   const groupedByDay = useMemo(() => {
@@ -911,7 +952,13 @@ export default function ClientPortal({
       localStorage.setItem(localKey, JSON.stringify(updatedList));
     } catch {}
 
-    if (isSupabaseConfigured && logId) {
+    if (isSignedPortalMode && logId) {
+      try {
+        await deleteSignedPatientLog({ patientId: targetPatientId, sig: portalSig, logId });
+      } catch (err) {
+        console.warn('Info eliminazione workout_logs via patient-portal:', err);
+      }
+    } else if (effectiveSimMode && isSupabaseConfigured && supabase && logId) {
       try {
         await supabase.from('workout_logs').delete().eq('id', logId);
       } catch (err) {
@@ -936,7 +983,7 @@ export default function ClientPortal({
       const dbRow = {
         id: editingLogId,
         patient_id: String(targetPatientId || 'demo-patient'),
-        patient_email: sessionUser?.email || patient?.email || null,
+        patient_email: sessionUser?.email || activePatient?.email || null,
         exercise_name: updatedEntry.exercise_name,
         sets: updatedEntry.sets,
         reps: updatedEntry.reps,
@@ -947,7 +994,13 @@ export default function ClientPortal({
       };
 
       try {
-        if (isSupabaseConfigured && targetPatientId) {
+        if (isSignedPortalMode) {
+          await updateSignedPatientLog({
+            patientId: targetPatientId,
+            sig: portalSig,
+            row: dbRow
+          });
+        } else if (effectiveSimMode && isSupabaseConfigured && supabase && targetPatientId) {
           await supabase.from('workout_logs').delete().eq('id', editingLogId);
           const { error } = await supabase.from('workout_logs').insert([dbRow]);
           if (error) {
@@ -988,7 +1041,7 @@ export default function ClientPortal({
 
     // Costruisce eventuali blocchi Cardio multipli
     const selectedDateIso = buildIsoForSelectedDate();
-    const patientEmailVal = sessionUser?.email || patient?.email || null;
+    const patientEmailVal = sessionUser?.email || activePatient?.email || null;
     const cardioPayload = buildCardioSessionPayload({
       patientId: String(targetPatientId || 'demo-patient'),
       patientEmail: patientEmailVal,
@@ -1011,16 +1064,6 @@ export default function ClientPortal({
 
     setSaving(true);
     try {
-      // 1. Se ci sono blocchi cardio e la tabella `cardio_logs` è attiva su Supabase, inseriscili
-      if (isSupabaseConfigured && targetPatientId && cardioPayload.cardio_logs_rows.length > 0) {
-        try {
-          await supabase.from('cardio_logs').insert(cardioPayload.cardio_logs_rows);
-        } catch (_) {
-          // Fallback automatico su workout_logs
-        }
-      }
-
-      // 2. Inserimento unificato su `workout_logs` (forza + blocchi cardio)
       const dbPayloads = allItemsToSave.map((item) => ({
         ...(item.id ? { id: item.id } : {}),
         patient_id: String(targetPatientId || 'demo-patient'),
@@ -1036,9 +1079,28 @@ export default function ClientPortal({
 
       let insertedRows = dbPayloads.map(normalizeWorkoutLog);
 
-      if (isSupabaseConfigured && targetPatientId) {
-        const { data, error } = await supabase.from('workout_logs').insert(dbPayloads).select();
+      if (isSignedPortalMode) {
+        const savedRes = await insertSignedPatientLogs({
+          patientId: targetPatientId,
+          sig: portalSig,
+          workoutRows: dbPayloads,
+          cardioRows: cardioPayload.cardio_logs_rows
+        });
+        if (Array.isArray(savedRes?.workout_logs) && savedRes.workout_logs.length > 0) {
+          insertedRows = savedRes.workout_logs.map(normalizeWorkoutLog);
+        }
+      } else if (effectiveSimMode && isSupabaseConfigured && supabase && targetPatientId) {
+        // 1. Inserimento su `cardio_logs` (solo Staff in modalità simulazione)
+        if (cardioPayload.cardio_logs_rows.length > 0) {
+          try {
+            await supabase.from('cardio_logs').insert(cardioPayload.cardio_logs_rows);
+          } catch (_) {
+            // Fallback automatico su workout_logs
+          }
+        }
 
+        // 2. Inserimento unificato su `workout_logs` (forza + blocchi cardio)
+        const { data, error } = await supabase.from('workout_logs').insert(dbPayloads).select();
         if (error) {
           console.error('Errore insert pacchetto workout_logs su Supabase:', error.message);
         } else if (Array.isArray(data) && data.length > 0) {
@@ -1090,8 +1152,8 @@ export default function ClientPortal({
   const totalDraftCount =
     packageItems.length + (isCurrentFormLoadValid() ? 1 : 0) + validCardioBlocksCount;
 
-  // SCHERMATA 1: LOGIN MAGIC LINK PAZIENTE (Mostrata solo se non c'è né sessione né patientId/token nel Magic Link)
-  if (!effectiveSimMode && !sessionUser && !targetPatientId) {
+  // SCHERMATA 1: LINK MANCANTE O FIRMA INVALIDA (mostrata solo se non in simulazione né link firmato)
+  if (!effectiveSimMode && !sessionUser && !(targetPatientId && portalSig)) {
     return (
       <div className="min-h-screen bg-[#faf9f6] text-slate-900 flex flex-col justify-center items-center p-4 font-sans">
         {showWelcomeOverlay && (
@@ -1249,7 +1311,9 @@ export default function ClientPortal({
               <button
                 type="button"
                 onClick={async () => {
-                  await supabase.auth.signOut().catch(() => {});
+                  if (supabase?.auth?.signOut) {
+                    await supabase.auth.signOut().catch(() => {});
+                  }
                   setSessionUser(null);
                 }}
                 className="p-2 rounded-xl bg-white text-slate-600 hover:text-red-600 border border-stone-200 shadow-2xs cursor-pointer"
@@ -1279,6 +1343,11 @@ export default function ClientPortal({
 
       {/* CONTENUTO PRINCIPALE MOBILE */}
       <main className="max-w-md mx-auto p-4 space-y-5">
+        {portalAccessError && (
+          <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-900 text-xs font-bold">
+            {portalAccessError}
+          </div>
+        )}
         {/* SWITCHER A 2 TAB */}
         <div className="grid grid-cols-2 gap-2 p-1.5 bg-[#f4f3ef] rounded-2xl border border-stone-200 shadow-2xs">
           <button
