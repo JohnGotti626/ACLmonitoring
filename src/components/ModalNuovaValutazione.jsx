@@ -1158,7 +1158,8 @@ export default function ModalNuovaValutazione({
             {selectedModule === 'ISO_EXT' && (() => {
               const lsi = computeLSI(form.legExtSX, form.legExtDX);
               const opForce = parseVal(isOpDX ? form.legExtDX : form.legExtSX);
-              const relNmKg = opForce !== null ? (opForce / 150).toFixed(2) : null;
+              const patientWeightKg = parseVal(patient?.peso_kg ?? patient?.peso) || 75;
+              const relNmKg = opForce !== null ? (opForce / patientWeightKg).toFixed(2) : null;
 
               return (
                 <div className="space-y-4">

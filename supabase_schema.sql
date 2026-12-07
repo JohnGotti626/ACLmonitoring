@@ -102,15 +102,19 @@ CREATE POLICY "staff_users_self_upsert_update"
 -- 4. SISTEMA DI METRICHE DINAMICHE E PERSONALIZZATE PER TEST CLINICI
 -- ====================================================================
 
--- 4.1 Tabella per i suggerimenti globali delle metriche per tipo di test
+-- 4.1 Tabella per i suggerimenti globali delle metriche per tipo di test e preferiti team VALD
 CREATE TABLE IF NOT EXISTS public.custom_metric_definitions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     test_type TEXT NOT NULL, -- es. 'CMJ_BILATERALE', 'ISO_PUSH_LEG_EXT'
     metric_name TEXT NOT NULL, -- es. 'Angolo Flessione Ginocchio'
     unit TEXT, -- es. 'gradi', 'N/m', 'cm', '%'
+    is_default_team BOOLEAN DEFAULT FALSE,
     created_at TIMESTAMPTZ DEFAULT NOW(),
     UNIQUE(test_type, metric_name)
 );
+
+ALTER TABLE public.custom_metric_definitions
+    ADD COLUMN IF NOT EXISTS is_default_team BOOLEAN DEFAULT FALSE;
 
 -- 4.2 Tabella per i valori misurati sui singoli pazienti
 CREATE TABLE IF NOT EXISTS public.patient_custom_metrics (
@@ -193,14 +197,18 @@ BEGIN
     END IF;
 END $$;
 
--- Credenziali integrazione VALD Hub (lette solo dalle API route server-side /api/vald/*)
+-- Credenziali integrazione VALD Hub & configurazione team condivisa
 CREATE TABLE IF NOT EXISTS public.vald_integrations (
     id TEXT PRIMARY KEY DEFAULT 'default',
     client_id TEXT NOT NULL,
     client_secret TEXT NOT NULL,
     tenant_id TEXT NOT NULL,
+    vald_calc_mode TEXT DEFAULT 'best',
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+ALTER TABLE public.vald_integrations
+    ADD COLUMN IF NOT EXISTS vald_calc_mode TEXT DEFAULT 'best';
 
 ALTER TABLE public.vald_integrations ENABLE ROW LEVEL SECURITY;
 

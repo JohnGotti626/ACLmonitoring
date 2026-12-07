@@ -47,7 +47,9 @@ import {
   recalculateAllPatientValdSessions,
   resolvePatientValdProfileId,
   syncValdTestsForPatient,
-  collectValdMetricCatalogForTestType
+  collectValdMetricCatalogForTestType,
+  fetchTeamSharedValdConfigFromCloud,
+  subscribeToTeamSharedValdConfig
 } from '../../utils/valdSync';
 import { UIErrorBoundary } from '../UIErrorBoundary';
 
@@ -187,8 +189,9 @@ export function usePhaseProgress(testsHistory, selectedPhase, patient = null) {
   const testsDeepSignature = JSON.stringify(testsHistory);
 
   return useMemo(() => {
-    const opts = { operatedLimb };
-    const optsAllowZero = { allowZero: true, operatedLimb };
+    const bodyMassKg = toStrictNullOrNumber(patient?.peso_kg ?? patient?.peso, false) || 75;
+    const opts = { operatedLimb, bodyMassKg };
+    const optsAllowZero = { allowZero: true, operatedLimb, bodyMassKg };
 
     const lsiQuadVal = getLastValidMetricWithMeta(testsHistory, ['lsiQuad', 'lsi_quad_calculated'], opts)?.value ?? null;
     const lsiFlexVal = getLastValidMetricWithMeta(testsHistory, ['lsiFlex', 'lsi_curl_calculated'], opts)?.value ?? null;
@@ -669,23 +672,24 @@ export default function TabBatteriaTest({
     }
   });
 
-  const [testsHistory, setTestsHistory] = useState(() => sortTestsByDate(patient?.tests));
+  const patientWeightKg = toStrictNullOrNumber(patient?.peso_kg ?? patient?.peso, false) || null;
+  const [testsHistory, setTestsHistory] = useState(() => sortTestsByDate(patient?.tests, patientWeightKg));
   const [selectedTestId, setSelectedTestId] = useState(() => {
-    const cleanTests = sortTestsByDate(patient?.tests);
+    const cleanTests = sortTestsByDate(patient?.tests, patientWeightKg);
     return cleanTests.length > 0 ? cleanTests[cleanTests.length - 1].id : null;
   });
 
   const patientTestsSignature = JSON.stringify(patient?.tests || []);
 
   React.useEffect(() => {
-    const cleanTests = sortTestsByDate(patient?.tests);
+    const cleanTests = sortTestsByDate(patient?.tests, patientWeightKg);
     setTestsHistory(cleanTests);
     setSelectedTestId((prevId) => {
       if (cleanTests.length === 0) return null;
       if (prevId && cleanTests.some((t) => t.id === prevId)) return prevId;
       return cleanTests[cleanTests.length - 1].id;
     });
-  }, [patient?.id, patientTestsSignature]);
+  }, [patient?.id, patientTestsSignature, patientWeightKg]);
 
   const testsHistorySignature = JSON.stringify(testsHistory);
   const linkedValdProfileId = resolvePatientValdProfileId(patient);
@@ -782,6 +786,26 @@ export default function TabBatteriaTest({
         return null;
     }
   };
+
+  React.useEffect(() => {
+    let mounted = true;
+    fetchTeamSharedValdConfigFromCloud()
+      .then((cfg) => {
+        if (mounted && cfg?.calcMode) {
+          setValdCalcMode(cfg.calcMode);
+        }
+      })
+      .catch(() => {});
+    const unsubscribe = subscribeToTeamSharedValdConfig((cfg) => {
+      if (mounted && cfg?.calcMode) {
+        setValdCalcMode(cfg.calcMode);
+      }
+    });
+    return () => {
+      mounted = false;
+      unsubscribe();
+    };
+  }, []);
 
   React.useEffect(() => {
     if (!patient?.id || !linkedValdProfileId || !valdConnected) return;

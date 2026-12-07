@@ -33,7 +33,8 @@ export async function fetchPatientsFromCloud() {
           : typeof row.tests === 'string'
           ? JSON.parse(row.tests)
           : [];
-        const sortedTests = sortTestsByDate(rawTests);
+        const patientWeight = Number(row.peso_kg ?? row.peso) || null;
+        const sortedTests = sortTestsByDate(rawTests, patientWeight);
 
         return {
           ...row,

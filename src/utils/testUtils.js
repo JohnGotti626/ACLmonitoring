@@ -522,7 +522,13 @@ function findCustomMetricByKeywords(test, keywords = [], allowZero = false) {
  * Dà SEMPRE priorità al calcolo dinamico dai valori grezzi SX e DX (se presenti)
  * così che una modifica dei dati grezzi aggiorni istantaneamente LSI, H/Q Ratio, Forza Relativa e RSI.
  */
-export function extractMetricFromSingleTest(test, keys, allowZero = false, operatedLimbOverride = null) {
+export function extractMetricFromSingleTest(
+  test,
+  keys,
+  allowZero = false,
+  operatedLimbOverride = null,
+  bodyMassOverride = null
+) {
   if (!test || typeof test !== 'object') return null;
 
   const keyList = Array.isArray(keys) ? keys : [keys];
@@ -549,7 +555,9 @@ export function extractMetricFromSingleTest(test, keys, allowZero = false, opera
     const dx = toStrictNullOrNumber(test.iso_leg_ext_dx ?? test.quadOp);
     const qOp = opLimb === 'SX' ? (sx ?? dx) : (dx ?? sx);
     if (qOp !== null && qOp > 0) {
-      return parseFloat((qOp / 150).toFixed(2));
+      const weightKg =
+        toStrictNullOrNumber(test.peso_kg ?? test.peso ?? bodyMassOverride, false) || 75;
+      return parseFloat((qOp / weightKg).toFixed(2));
     }
   }
 
@@ -705,6 +713,7 @@ export function getLastValidMetricWithMeta(tests, metricKeys, options = {}) {
   const keys = Array.isArray(metricKeys) ? metricKeys : [metricKeys];
   const allowZero = Boolean(options.allowZero);
   const operatedLimb = options.operatedLimb || null;
+  const bodyMassKg = options.bodyMassKg ?? null;
 
   const flat = tests.flat(Infinity).filter(t => t && typeof t === 'object' && !Array.isArray(t));
   if (flat.length === 0) return null;
@@ -713,7 +722,7 @@ export function getLastValidMetricWithMeta(tests, metricKeys, options = {}) {
 
   for (let i = 0; i < sortedDesc.length; i++) {
     const test = sortedDesc[i];
-    const val = extractMetricFromSingleTest(test, keys, allowZero, operatedLimb);
+    const val = extractMetricFromSingleTest(test, keys, allowZero, operatedLimb, bodyMassKg);
     if (val !== null) {
       const formattedDate =
         test.date ||
@@ -839,12 +848,14 @@ export function mergeCustomMetricsMaps(oldMap, newMap) {
 /**
  * Crea un oggetto di valutazione pulito, assicurando che tutti i campi non compilati siano `null` (MAI 0 o valori fittizi).
  */
-export const createTestObject = (newValData, patientId, testIndex = 1) => {
+export const createTestObject = (newValData, patientId, testIndex = 1, bodyMassOverride = null) => {
   const newNum = testIndex;
   const parseVal = (v) => toStrictNullOrNumber(v, false);
   const parseValAllowZero = (v) => toStrictNullOrNumber(v, true);
 
   const opKnee = resolveOperatedLimb(newValData, 'DX');
+  const resolvedWeightKg =
+    parseVal(newValData?.peso_kg ?? newValData?.peso ?? bodyMassOverride) || 75;
 
   const isoExtSx = parseVal(newValData.iso_leg_ext_sx ?? newValData.quadSano);
   const isoExtDx = parseVal(newValData.iso_leg_ext_dx ?? newValData.quadOp);
@@ -865,7 +876,7 @@ export const createTestObject = (newValData, patientId, testIndex = 1) => {
 
   const quadOpNmKgVal =
     quadOpVal !== null
-      ? parseFloat((quadOpVal / 150).toFixed(2))
+      ? parseFloat((quadOpVal / resolvedWeightKg).toFixed(2))
       : parseVal(newValData.quadOpNmKg ?? newValData.quad_rel_op);
 
   const hqRatioPctVal =
@@ -1608,7 +1619,7 @@ export function getTestTimestamp(t) {
  * Ordina automaticamente una lista di test in ordine CRONOLOGICO CRESCENTE per data di esecuzione.
  * Ricalcola numeri di test, etichette e tutti i valori LSI/Ratio/RSI derivati dai dati grezzi SX/DX.
  */
-export function sortTestsByDate(tests) {
+export function sortTestsByDate(tests, bodyMassOverride = null) {
   if (!Array.isArray(tests)) return [];
   const flat = tests.flat(Infinity).filter(t => t && typeof t === 'object' && !Array.isArray(t));
   if (flat.length === 0) return [];
@@ -1666,7 +1677,13 @@ export function sortTestsByDate(tests) {
       }
     }
 
-    const curQuadRel = extractMetricFromSingleTest(t, ['quadOpNmKg', 'quad_rel_op']);
+    const curQuadRel = extractMetricFromSingleTest(
+      t,
+      ['quadOpNmKg', 'quad_rel_op'],
+      false,
+      null,
+      bodyMassOverride
+    );
     const curHqPct = extractMetricFromSingleTest(t, ['hqRatioPct', 'hq_ratio_pct']);
     const curHqDec = extractMetricFromSingleTest(t, ['hqRatio']);
     const curSlCmjHeightLsi = extractMetricFromSingleTest(t, ['slCmjHeightLsi', 'lsi_sl_cmj_height_calculated']);

@@ -1,9 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { X, Search, Star, CheckSquare, CheckCircle2 } from 'lucide-react';
 import {
   collectValdMetricCatalogForTestType,
   setAthleteValdMetricVisibility,
-  toggleTeamDefaultValdMetric
+  toggleTeamDefaultValdMetric,
+  fetchTeamSharedValdConfigFromCloud,
+  subscribeToTeamSharedValdConfig
 } from '../utils/valdSync';
 import { resolveOperatedLimb } from '../utils/testUtils';
 
@@ -23,6 +25,23 @@ export default function ValdMetricsCatalogModal({
   const [busyKey, setBusyKey] = useState('');
   const [teamVersion, setTeamVersion] = useState(0);
   const [feedbackMsg, setFeedbackMsg] = useState('');
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let mounted = true;
+    fetchTeamSharedValdConfigFromCloud()
+      .then(() => {
+        if (mounted) setTeamVersion((v) => v + 1);
+      })
+      .catch(() => {});
+    const unsubscribe = subscribeToTeamSharedValdConfig(() => {
+      if (mounted) setTeamVersion((v) => v + 1);
+    });
+    return () => {
+      mounted = false;
+      unsubscribe();
+    };
+  }, [isOpen]);
 
   const operatedLimb = resolveOperatedLimb(patient, 'DX');
 

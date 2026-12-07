@@ -48,7 +48,9 @@ import {
   recalculateAllPatientValdSessions,
   resolvePatientValdProfileId,
   syncValdTestsForPatient,
-  collectValdMetricCatalogForTestType
+  collectValdMetricCatalogForTestType,
+  fetchTeamSharedValdConfigFromCloud,
+  subscribeToTeamSharedValdConfig
 } from '../utils/valdSync';
 
 // ============================================================================
@@ -929,10 +931,12 @@ export function extractParamFromSingleTest(
   test,
   paramId,
   bodyMassKg = 75,
-  expectedTestType = null
+  expectedTestType = null,
+  operatedSide = null
 ) {
   if (!test || typeof test !== 'object') return null;
   const bm = bodyMassKg > 0 ? bodyMassKg : 75;
+  const effOpSide = resolveOperatedSideCode(operatedSide || test);
   const resolvedParam = PARAM_LEGACY_ALIAS[paramId] || paramId;
 
   const customParsed = parseCustomChartParamId(resolvedParam);
@@ -996,14 +1000,12 @@ export function extractParamFromSingleTest(
     case 'sl_dj_lsi_rsi': {
       const l = parseNum(test.slDjRsiSX ?? test.sl_dj_rsi_sx);
       const r = parseNum(test.slDjRsiDX ?? test.sl_dj_rsi_dx);
-      let lsi = null;
-      if (l !== null && r !== null && Math.max(l, r) > 0) {
-        lsi = parseFloat(((Math.min(l, r) / Math.max(l, r)) * 100).toFixed(1));
-      } else {
-        lsi = parseNum(test.slDjRsiLsi ?? test.lsi_sl_dj_rsi_calculated);
-      }
+      const lsiSummary = l !== null && r !== null ? calcClinicalLsiSummary(l, r, effOpSide) : null;
+      const lsi = lsiSummary
+        ? parseFloat(lsiSummary.lsiPct.toFixed(1))
+        : parseNum(test.slDjRsiLsi ?? test.lsi_sl_dj_rsi_calculated);
       if (lsi === null) return null;
-      return { isDual: false, single: lsi, unit: '%', decimals: 1, yMin: 40, yMax: 105 };
+      return { isDual: false, single: lsi, unit: '%', decimals: 1, yMin: 40, yMax: 115 };
     }
 
     // --- TEST 2: DROP JUMP BILATERALE (DJ_BILATERALE) ---
@@ -1106,14 +1108,12 @@ export function extractParamFromSingleTest(
     case 'sl_cmj_lsi_height': {
       const l = parseNum(test.slCmjHeightSX ?? test.sl_cmj_height_sx);
       const r = parseNum(test.slCmjHeightDX ?? test.sl_cmj_height_dx);
-      let lsi = null;
-      if (l !== null && r !== null && Math.max(l, r) > 0) {
-        lsi = parseFloat(((Math.min(l, r) / Math.max(l, r)) * 100).toFixed(1));
-      } else {
-        lsi = parseNum(test.slCmjHeightLsi ?? test.lsi_sl_cmj_height_calculated);
-      }
+      const lsiSummary = l !== null && r !== null ? calcClinicalLsiSummary(l, r, effOpSide) : null;
+      const lsi = lsiSummary
+        ? parseFloat(lsiSummary.lsiPct.toFixed(1))
+        : parseNum(test.slCmjHeightLsi ?? test.lsi_sl_cmj_height_calculated);
       if (lsi === null) return null;
-      return { isDual: false, single: lsi, unit: '%', decimals: 1, yMin: 40, yMax: 105 };
+      return { isDual: false, single: lsi, unit: '%', decimals: 1, yMin: 40, yMax: 115 };
     }
 
     // --- TEST 4: CMJ BILATERALE (CMJ_BILATERALE) ---
@@ -1288,28 +1288,24 @@ export function extractParamFromSingleTest(
       return { isDual: false, single: parseFloat((f / bm).toFixed(1)), unit: 'N/kg', decimals: 1, yMin: 15, yMax: 55 };
     }
     case 'single_hop_lsi': {
-      let sh = parseNum(test.lsiSingleHop ?? test.lsi_single_hop);
-      if (sh === null) {
-        const l = parseNum(test.singleHopSX ?? test.single_hop_sx);
-        const r = parseNum(test.singleHopDX ?? test.single_hop_dx);
-        if (l !== null && r !== null && Math.max(l, r) > 0) {
-          sh = parseFloat(((Math.min(l, r) / Math.max(l, r)) * 100).toFixed(1));
-        }
-      }
+      const l = parseNum(test.singleHopSX ?? test.single_hop_sx);
+      const r = parseNum(test.singleHopDX ?? test.single_hop_dx);
+      const lsiSummary = l !== null && r !== null ? calcClinicalLsiSummary(l, r, effOpSide) : null;
+      const sh = lsiSummary
+        ? parseFloat(lsiSummary.lsiPct.toFixed(1))
+        : parseNum(test.lsiSingleHop ?? test.lsi_single_hop);
       if (sh === null) return null;
-      return { isDual: false, single: sh, unit: '%', decimals: 1, yMin: 50, yMax: 105 };
+      return { isDual: false, single: sh, unit: '%', decimals: 1, yMin: 50, yMax: 115 };
     }
     case 'triple_hop_lsi': {
-      let th = parseNum(test.lsiTripleHop ?? test.lsi_triple_hop);
-      if (th === null) {
-        const l = parseNum(test.tripleHopSX ?? test.triple_hop_sx);
-        const r = parseNum(test.tripleHopDX ?? test.triple_hop_dx);
-        if (l !== null && r !== null && Math.max(l, r) > 0) {
-          th = parseFloat(((Math.min(l, r) / Math.max(l, r)) * 100).toFixed(1));
-        }
-      }
+      const l = parseNum(test.tripleHopSX ?? test.triple_hop_sx);
+      const r = parseNum(test.tripleHopDX ?? test.triple_hop_dx);
+      const lsiSummary = l !== null && r !== null ? calcClinicalLsiSummary(l, r, effOpSide) : null;
+      const th = lsiSummary
+        ? parseFloat(lsiSummary.lsiPct.toFixed(1))
+        : parseNum(test.lsiTripleHop ?? test.lsi_triple_hop);
       if (th === null) return null;
-      return { isDual: false, single: th, unit: '%', decimals: 1, yMin: 50, yMax: 105 };
+      return { isDual: false, single: th, unit: '%', decimals: 1, yMin: 50, yMax: 115 };
     }
 
     default:
@@ -1317,11 +1313,18 @@ export function extractParamFromSingleTest(
   }
 }
 
-export function hasRecordedDataForTestType(testTypeId, tests = [], bodyMassKg = 75) {
+export function hasRecordedDataForTestType(
+  testTypeId,
+  tests = [],
+  bodyMassKg = 75,
+  operatedSide = null
+) {
   const cat = getDynamicCategory(testTypeId, tests);
   if (!Array.isArray(tests) || tests.length === 0) return false;
   return tests.some((t) =>
-    cat.metrics.some((m) => extractParamFromSingleTest(t, m.id, bodyMassKg, testTypeId) !== null)
+    cat.metrics.some(
+      (m) => extractParamFromSingleTest(t, m.id, bodyMassKg, testTypeId, operatedSide) !== null
+    )
   );
 }
 
@@ -1396,7 +1399,13 @@ function resolveCardMetricData(
   // 1. Filtra rigorosamente le sessioni valide per (testType + paramId) rispettando limbMode
   const validSessions = [];
   sortedTests.forEach((t, idx) => {
-    const extracted = extractParamFromSingleTest(t, resolvedParamId, bodyMassKg, expectedTestType);
+    const extracted = extractParamFromSingleTest(
+      t,
+      resolvedParamId,
+      bodyMassKg,
+      expectedTestType,
+      operatedSide
+    );
     if (!extracted) return;
 
     if (extracted.isDual) {
@@ -4168,6 +4177,27 @@ function PrintConfiguratorModalInner({
   const [valdCatalogContext, setValdCatalogContext] = useState(null);
   const autoValdReportSyncRef = useRef('');
 
+  useEffect(() => {
+    if (!isOpen) return;
+    let mounted = true;
+    fetchTeamSharedValdConfigFromCloud()
+      .then((cfg) => {
+        if (mounted && cfg?.calcMode) {
+          setValdCalcModeReport(cfg.calcMode);
+        }
+      })
+      .catch(() => {});
+    const unsubscribe = subscribeToTeamSharedValdConfig((cfg) => {
+      if (mounted && cfg?.calcMode) {
+        setValdCalcModeReport(cfg.calcMode);
+      }
+    });
+    return () => {
+      mounted = false;
+      unsubscribe();
+    };
+  }, [isOpen]);
+
   // Stato salvataggio report su Supabase & localStorage (draftReport separato dallo store globale)
   const [isSavingNotes, setIsSavingNotes] = useState(false);
   const [notesSavedToast, setNotesSavedToast] = useState(false);
@@ -4816,10 +4846,10 @@ function PrintConfiguratorModalInner({
   const testAvailabilityMap = useMemo(() => {
     const map = {};
     REPORT_TEST_CATEGORIES.forEach((cat) => {
-      map[cat.id] = hasRecordedDataForTestType(cat.id, supabaseTests, bodyMassKg);
+      map[cat.id] = hasRecordedDataForTestType(cat.id, supabaseTests, bodyMassKg, operatedSide);
     });
     return map;
-  }, [supabaseTests, bodyMassKg]);
+  }, [supabaseTests, bodyMassKg, operatedSide]);
 
   const orderedTestCategories = useMemo(() => {
     return [...REPORT_TEST_CATEGORIES].sort((a, b) => {

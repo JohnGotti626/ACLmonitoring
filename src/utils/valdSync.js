@@ -1,4 +1,4 @@
-import { supabase } from '../lib/supabase';
+import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import {
   createTestObject,
   saveCustomMetricsToSupabase,
@@ -98,6 +98,9 @@ const CATEGORY_RAW_FIELDS = {
   ISO_CURL: ['iso_leg_curl_sx', 'flexSano', 'iso_leg_curl_dx', 'flexOp']
 };
 
+const TEAM_CONFIG_TYPE = '__TEAM_CONFIG__';
+const TEAM_CALC_MODE_KEY = 'vald_calc_mode';
+
 export function getDefaultValdCalcMode() {
   try {
     const v = localStorage.getItem(VALD_CALC_MODE_KEY);
@@ -106,11 +109,47 @@ export function getDefaultValdCalcMode() {
   return 'best';
 }
 
-export function setDefaultValdCalcMode(mode) {
+export function setDefaultValdCalcMode(mode, syncCloud = true) {
   if (mode !== 'best' && mode !== 'top3_mean' && mode !== 'manual') return;
   try {
     localStorage.setItem(VALD_CALC_MODE_KEY, mode);
   } catch (_) {}
+
+  if (!syncCloud || !isSupabaseConfigured || !supabase) return;
+
+  // Persistenza condivisa su Supabase (vald_integrations.vald_calc_mode + fallback custom_metric_definitions)
+  supabase
+    .from('vald_integrations')
+    .update({ vald_calc_mode: mode, updated_at: new Date().toISOString() })
+    .eq('id', 'default')
+    .then(() => {})
+    .catch(() => {});
+
+  supabase
+    .from('custom_metric_definitions')
+    .upsert(
+      [
+        {
+          test_type: TEAM_CONFIG_TYPE,
+          metric_name: TEAM_CALC_MODE_KEY,
+          unit: mode,
+          is_default_team: false
+        }
+      ],
+      { onConflict: 'test_type,metric_name' }
+    )
+    .then(({ error }) => {
+      if (error && (error.code === '42703' || error.code === 'PGRST204')) {
+        supabase
+          .from('custom_metric_definitions')
+          .upsert(
+            [{ test_type: TEAM_CONFIG_TYPE, metric_name: TEAM_CALC_MODE_KEY, unit: mode }],
+            { onConflict: 'test_type,metric_name' }
+          )
+          .catch(() => {});
+      }
+    })
+    .catch(() => {});
 }
 
 function normalizeNameStr(str) {
@@ -372,17 +411,149 @@ export function toggleTeamDefaultValdMetric(testType, metricName, unit = '') {
     localStorage.setItem(VALD_TEAM_DEFAULTS_KEY, JSON.stringify(map));
   } catch (_) {}
 
-  if (isDefault && supabase) {
+  if (isSupabaseConfigured && supabase) {
+    const cleanUnit = unit ? String(unit).trim() : null;
     supabase
       .from('custom_metric_definitions')
       .upsert(
-        [{ test_type: normKey, metric_name: cleanName, unit: unit ? String(unit).trim() : null }],
+        [
+          {
+            test_type: normKey,
+            metric_name: cleanName,
+            unit: cleanUnit,
+            is_default_team: isDefault
+          }
+        ],
         { onConflict: 'test_type,metric_name' }
       )
-      .then(() => {})
+      .then(({ error }) => {
+        if (error && (error.code === '42703' || error.code === 'PGRST204') && isDefault) {
+          supabase
+            .from('custom_metric_definitions')
+            .upsert(
+              [{ test_type: normKey, metric_name: cleanName, unit: cleanUnit }],
+              { onConflict: 'test_type,metric_name' }
+            )
+            .catch(() => {});
+        }
+      })
       .catch(() => {});
   }
   return { isDefault, list: nextList };
+}
+
+export async function fetchTeamSharedValdConfigFromCloud() {
+  if (!isSupabaseConfigured || !supabase) {
+    return {
+      teamDefaultsMap: readAllTeamDefaultsMap(),
+      calcMode: getDefaultValdCalcMode()
+    };
+  }
+
+  let nextDefaultsMap = null;
+  let cloudCalcMode = null;
+
+  try {
+    let rows = null;
+    const { data, error } = await supabase
+      .from('custom_metric_definitions')
+      .select('test_type, metric_name, unit, is_default_team');
+
+    if (error && (error.code === '42703' || error.code === 'PGRST204')) {
+      const { data: fallbackRows } = await supabase
+        .from('custom_metric_definitions')
+        .select('test_type, metric_name, unit');
+      rows = Array.isArray(fallbackRows) ? fallbackRows : null;
+    } else if (!error && Array.isArray(data)) {
+      rows = data;
+    }
+
+    if (Array.isArray(rows)) {
+      const hasDefaultCol = rows.some((r) => typeof r.is_default_team === 'boolean');
+      if (hasDefaultCol) {
+        nextDefaultsMap = {};
+      }
+      rows.forEach((row) => {
+        if (row.test_type === TEAM_CONFIG_TYPE && row.metric_name === TEAM_CALC_MODE_KEY) {
+          const m = String(row.unit || '').trim();
+          if (m === 'best' || m === 'top3_mean' || m === 'manual') {
+            cloudCalcMode = m;
+          }
+          return;
+        }
+        if (row.is_default_team === true && row.test_type && row.metric_name) {
+          const normKey = normalizeTestTypeCode(row.test_type);
+          if (!nextDefaultsMap[normKey]) nextDefaultsMap[normKey] = [];
+          const cleanName = String(row.metric_name).trim();
+          if (
+            !nextDefaultsMap[normKey].some(
+              (n) => n.toLowerCase() === cleanName.toLowerCase()
+            )
+          ) {
+            nextDefaultsMap[normKey].push(cleanName);
+          }
+        }
+      });
+    }
+  } catch (_) {}
+
+  try {
+    const { data: valdRow, error: valdErr } = await supabase
+      .from('vald_integrations')
+      .select('vald_calc_mode')
+      .eq('id', 'default')
+      .maybeSingle();
+    if (!valdErr && valdRow?.vald_calc_mode) {
+      const m = String(valdRow.vald_calc_mode).trim();
+      if (m === 'best' || m === 'top3_mean' || m === 'manual') {
+        cloudCalcMode = m;
+      }
+    }
+  } catch (_) {}
+
+  if (nextDefaultsMap !== null) {
+    try {
+      localStorage.setItem(VALD_TEAM_DEFAULTS_KEY, JSON.stringify(nextDefaultsMap));
+    } catch (_) {}
+  }
+
+  if (cloudCalcMode) {
+    try {
+      localStorage.setItem(VALD_CALC_MODE_KEY, cloudCalcMode);
+    } catch (_) {}
+  }
+
+  return {
+    teamDefaultsMap: nextDefaultsMap ?? readAllTeamDefaultsMap(),
+    calcMode: cloudCalcMode || getDefaultValdCalcMode()
+  };
+}
+
+export function subscribeToTeamSharedValdConfig(onUpdate) {
+  if (!isSupabaseConfigured || !supabase || typeof onUpdate !== 'function') {
+    return () => {};
+  }
+  const channel = supabase
+    .channel(`vald-team-shared-cfg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`)
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'custom_metric_definitions' },
+      () => {
+        fetchTeamSharedValdConfigFromCloud().then(onUpdate).catch(() => {});
+      }
+    )
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'vald_integrations' },
+      () => {
+        fetchTeamSharedValdConfigFromCloud().then(onUpdate).catch(() => {});
+      }
+    )
+    .subscribe();
+
+  return () => {
+    supabase.removeChannel(channel);
+  };
 }
 
 function getCustomNumberDecimals(unit = '') {
