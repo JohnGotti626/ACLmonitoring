@@ -108,7 +108,8 @@ export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [role, setRole] = useState(() => (initialAccess.isClientOnly ? 'patient' : null));
   const [session, setSession] = useState(null);
-  const [loading, setLoading] = useState(() => Boolean(isSupabaseConfigured && supabase));
+  const [initializing, setInitializing] = useState(() => Boolean(isSupabaseConfigured && supabase));
+  const [loading, setLoading] = useState(false);
   const [authError, setAuthError] = useState('');
   const [recentAuditLogs] = useState([]);
 
@@ -180,7 +181,7 @@ export const AuthProvider = ({ children }) => {
 
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) {
-      setLoading(false);
+      setInitializing(false);
       return;
     }
 
@@ -190,12 +191,13 @@ export const AuthProvider = ({ children }) => {
       if (!mounted) return;
       const access = checkDeviceAccess();
 
-      if (!activeSession?.user) {
+      // MAI interrogare public.staff_users se l'utente non è autenticato con access_token valido
+      if (!activeSession?.user || !activeSession?.access_token) {
         setSession(null);
         setUser(null);
         setAuthError('');
         setRole(access.isClientOnly ? 'patient' : null);
-        setLoading(false);
+        setInitializing(false);
         return;
       }
 
@@ -209,8 +211,9 @@ export const AuthProvider = ({ children }) => {
         await promoteUserToStaff(activeSession.user);
       }
 
-      // Verifica reale contro la tabella `public.staff_users`
+      // Solo ad autenticazione completata: verifica appartenenza reale in public.staff_users
       let isStaffVerified = false;
+      let staffQueryErrorMsg = '';
       if (normalizedEmail) {
         const { data: staffRow, error: staffErr } = await supabase
           .from('staff_users')
@@ -218,7 +221,9 @@ export const AuthProvider = ({ children }) => {
           .ilike('email', normalizedEmail)
           .maybeSingle();
 
-        if (!staffErr && staffRow?.email) {
+        if (staffErr) {
+          staffQueryErrorMsg = staffErr.message || 'Errore verifica permessi staff_users';
+        } else if (staffRow?.email) {
           isStaffVerified = true;
         }
       }
@@ -238,7 +243,7 @@ export const AuthProvider = ({ children }) => {
         if (isStaffRoutePath() || invitedViaStaff) {
           exitStaffRouteToDashboard();
         }
-        setLoading(false);
+        setInitializing(false);
         return;
       }
 
@@ -247,25 +252,25 @@ export const AuthProvider = ({ children }) => {
         setUser(activeSession.user);
         setRole('patient');
         setAuthError('');
-        setLoading(false);
+        setInitializing(false);
         return;
       }
 
-      // Utente autenticato ma non presente in `public.staff_users`
       setSession(activeSession);
       setUser(null);
       setRole(null);
       setAuthError(
-        `L'account ${normalizedEmail || ''} non risulta autorizzato in public.staff_users.`
+        staffQueryErrorMsg ||
+          `L'account ${normalizedEmail || ''} non risulta autorizzato in public.staff_users.`
       );
-      setLoading(false);
+      setInitializing(false);
     };
 
     supabase.auth
       .getSession()
       .then(({ data: { session: activeSession } }) => handleSession(activeSession))
       .catch(() => {
-        if (mounted) setLoading(false);
+        if (mounted) setInitializing(false);
       });
 
     const {
@@ -307,17 +312,20 @@ export const AuthProvider = ({ children }) => {
       });
       setLoading(false);
       if (error) {
+        setAuthError(error.message || 'Errore Supabase Auth');
         return { success: false, error: error.message };
       }
       return { success: true, data, redirectUrl };
     } catch (err) {
       setLoading(false);
-      return { success: false, error: err.message || 'Errore invio Link Staff' };
+      const msg = err?.message || 'Errore invio Link Staff';
+      setAuthError(msg);
+      return { success: false, error: msg };
     }
   };
 
   /**
-   * Accesso Staff con Email + Password verificato su Supabase Auth e `public.staff_users`
+   * Accesso Staff con Email + Password verificato su Supabase Auth (senza pre-query anon su staff_users)
    */
   const loginStaffWithPassword = async (email, password) => {
     if (!isSupabaseConfigured || !supabase) {
@@ -335,6 +343,7 @@ export const AuthProvider = ({ children }) => {
       });
       if (error) {
         setLoading(false);
+        setAuthError(error.message || 'Credenziali non valide.');
         return { success: false, error: error.message };
       }
       if (data?.user && isStaffRoutePath()) {
@@ -344,7 +353,9 @@ export const AuthProvider = ({ children }) => {
       return { success: true };
     } catch (err) {
       setLoading(false);
-      return { success: false, error: err.message || 'Errore durante il login Staff.' };
+      const msg = err?.message || 'Errore durante il login Staff.';
+      setAuthError(msg);
+      return { success: false, error: msg };
     }
   };
 
@@ -430,6 +441,7 @@ export const AuthProvider = ({ children }) => {
         user,
         role,
         session,
+        initializing,
         loading,
         authError,
         onStaffRoute,

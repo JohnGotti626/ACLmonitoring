@@ -27,7 +27,7 @@ import {
 } from './lib/supabaseSync';
 
 function MainApp() {
-  const { user, role, session, loading: authLoading, onStaffRoute } = useAuth();
+  const { user, role, session, initializing: authInitializing, onStaffRoute } = useAuth();
   const isStaffAuthorized = Boolean(session && user && ['ADMIN', 'STAFF'].includes(role));
   const [currentView, setCurrentView] = useState(() => {
     const params = new URLSearchParams(window.location.search);
@@ -284,7 +284,7 @@ function MainApp() {
     return <StaffAccessView />;
   }
 
-  if (authLoading) {
+  if (authInitializing) {
     return (
       <div className="min-h-screen bg-[#faf9f6] flex items-center justify-center p-6 text-slate-700 text-xs font-extrabold">
         Verifica sessione Staff in corso...

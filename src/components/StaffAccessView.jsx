@@ -28,6 +28,8 @@ export default function StaffAccessView() {
   const [magicLinkSent, setMagicLinkSent] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
+  const displayedError = errorMsg || authError || '';
+
   const handleMagicLinkSubmit = async (e) => {
     e.preventDefault();
     setErrorMsg('');
@@ -172,10 +174,10 @@ export default function StaffAccessView() {
               </div>
             </div>
 
-            {errorMsg && (
+            {displayedError && (
               <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                <span>{errorMsg}</span>
+                <span className="break-words">{displayedError}</span>
               </div>
             )}
 
@@ -220,10 +222,10 @@ export default function StaffAccessView() {
               </div>
             </div>
 
-            {errorMsg && (
+            {displayedError && (
               <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                <span>{errorMsg}</span>
+                <span className="break-words">{displayedError}</span>
               </div>
             )}
 
@@ -238,10 +240,10 @@ export default function StaffAccessView() {
           </form>
         )}
 
-        {authError && (
+        {displayedError && magicLinkSent && (
           <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-start gap-2">
             <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-            <span>{authError}</span>
+            <span className="break-words">{displayedError}</span>
           </div>
         )}
 
