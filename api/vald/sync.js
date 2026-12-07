@@ -84,21 +84,96 @@ function normalizeLimbName(rawLimb) {
   return 'TRIAL';
 }
 
-function classifyForceDecksTest(testObj) {
-  const rawType = String(
-    testObj.testType || testObj.testTypeName || testObj.name || testObj.type || ''
-  ).toLowerCase();
-  const isSingleLeg =
-    rawType.includes('single leg') ||
-    rawType.includes('slcmj') ||
-    rawType.includes('sl cmj') ||
-    rawType.includes('sldj') ||
-    rawType.includes('sl dj') ||
-    rawType.includes('unilateral');
-
-  if (rawType.includes('drop') || rawType.includes('dj')) {
-    return isSingleLeg ? 'SL_DJ' : 'DJ_BILATERALE';
+function getSingleActiveLimbFromTrial(trial) {
+  if (!Array.isArray(trial?.results)) return null;
+  const activeSides = new Set();
+  trial.results.forEach((r) => {
+    const limb = normalizeLimbName(r?.limb || r?.side || r?.laterality);
+    if (limb === 'SX' || limb === 'DX') activeSides.add(limb);
+  });
+  if (activeSides.size === 1) {
+    return Array.from(activeSides)[0];
   }
+  return null;
+}
+
+function classifyForceDecksTest(testObj, trial = null) {
+  const rawType = [
+    testObj?.testType,
+    testObj?.testTypeName,
+    testObj?.name,
+    testObj?.abbreviation,
+    testObj?.testAbbreviation,
+    testObj?.type
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase()
+    .trim();
+
+  const explicitLimb = normalizeLimbName(
+    trial?.limb ||
+      trial?.side ||
+      trial?.laterality ||
+      testObj?.limb ||
+      testObj?.side ||
+      testObj?.laterality ||
+      testObj?.testLimb
+  );
+  const hasExplicitSide = explicitLimb === 'SX' || explicitLimb === 'DX';
+  const hasSingleActiveLimb = getSingleActiveLimbFromTrial(trial) !== null;
+  const hasUnilateralMeta = hasExplicitSide || hasSingleActiveLimb;
+
+  const hasSingleLegText =
+    rawType.includes('single leg') ||
+    rawType.includes('unilateral') ||
+    rawType.includes('- sl') ||
+    rawType.includes('sl-') ||
+    /\bsl\b/.test(rawType) ||
+    rawType.includes('sldj') ||
+    rawType.includes('slcmj');
+
+  // 1. SL_DJ (Single Leg Drop Jump) — priorità massima
+  const hasDropKeyword =
+    rawType.includes('drop jump') ||
+    rawType.includes('dropjump') ||
+    rawType.includes('sldj') ||
+    /\bdj\b/.test(rawType);
+  const isExplicitSlDj =
+    rawType.includes('sldj') ||
+    rawType.includes('single leg drop') ||
+    rawType.includes('drop jump single') ||
+    rawType.includes('drop jump - sl') ||
+    rawType.includes('unilateral drop');
+
+  if (isExplicitSlDj || (hasDropKeyword && (hasSingleLegText || hasUnilateralMeta))) {
+    return 'SL_DJ';
+  }
+
+  // 2. DJ_BILATERALE (Drop Jump Bipodalico)
+  if (hasDropKeyword) {
+    return 'DJ_BILATERALE';
+  }
+
+  // 3. SL_CMJ (Single Leg CMJ)
+  const hasCmjKeyword = rawType.includes('cmj') || rawType.includes('countermovement');
+  const isExplicitSlCmj =
+    rawType.includes('slcmj') ||
+    rawType.includes('single leg cmj') ||
+    rawType.includes('cmj single') ||
+    rawType.includes('cmj - sl') ||
+    rawType.includes('unilateral cmj');
+
+  if (isExplicitSlCmj || (hasCmjKeyword && (hasSingleLegText || hasUnilateralMeta))) {
+    return 'SL_CMJ';
+  }
+
+  // 4. CMJ_BILATERALE (solo se esplicito CMJ/Countermovement senza indicatori monopodalici)
+  if (hasCmjKeyword) {
+    return 'CMJ_BILATERALE';
+  }
+
+  // 5. ISO_QUAD / ISO_CURL
   if (
     rawType.includes('iso') ||
     rawType.includes('knee') ||
@@ -107,7 +182,8 @@ function classifyForceDecksTest(testObj) {
     rawType.includes('curl') ||
     rawType.includes('nord') ||
     rawType.includes('90:20') ||
-    rawType.includes('adduct')
+    rawType.includes('adduct') ||
+    rawType.includes('imtp')
   ) {
     if (
       rawType.includes('ham') ||
@@ -120,15 +196,16 @@ function classifyForceDecksTest(testObj) {
     }
     return 'ISO_QUAD';
   }
-  if (rawType.includes('cmj') || rawType.includes('countermovement')) {
-    return isSingleLeg ? 'SL_CMJ' : 'CMJ_BILATERALE';
-  }
-  return 'CMJ_BILATERALE';
+
+  // Nessun fallback generico su CMJ_BILATERALE per test sconosciuti
+  return null;
 }
 
 function extractSingleForceDecksTrial(trial, idx, testObj, resultDefsMap, bodyMassKg = 75) {
   const testId = String(testObj.testId || testObj.id || '').trim();
-  const category = classifyForceDecksTest(testObj);
+  const category = classifyForceDecksTest(testObj, trial);
+  if (!category) return null;
+
   const weight = numOrNull(testObj.weight) || bodyMassKg || 75;
   const recordedRaw =
     trial.recordedUTC ||
@@ -141,7 +218,13 @@ function extractSingleForceDecksTrial(trial, idx, testObj, resultDefsMap, bodyMa
     ? String(recordedRaw).slice(0, 10)
     : new Date().toISOString().slice(0, 10);
 
-  const trialLimb = normalizeLimbName(trial.limb || trial.laterality);
+  let trialLimb = normalizeLimbName(
+    trial.limb || trial.side || trial.laterality || testObj.limb || testObj.side || testObj.laterality
+  );
+  if (trialLimb === 'TRIAL') {
+    const singleSide = getSingleActiveLimbFromTrial(trial);
+    if (singleSide) trialLimb = singleSide;
+  }
   const results = Array.isArray(trial.results) ? trial.results : [];
   const entriesMap = {};
 
@@ -164,7 +247,9 @@ function extractSingleForceDecksTrial(trial, idx, testObj, resultDefsMap, bodyMa
     const rawVal = numOrNull(r.value);
     if (rawVal === null || !displayName) return;
 
-    const limb = normalizeLimbName(r.limb || (trialLimb !== 'TRIAL' ? trialLimb : 'Trial'));
+    const limb = normalizeLimbName(
+      r.limb || r.side || r.laterality || (trialLimb !== 'TRIAL' ? trialLimb : 'Trial')
+    );
     const key = `${code}::${name}`;
     if (!entriesMap[key]) {
       entriesMap[key] = { code, displayName, name, unitName, def, values: {} };
@@ -422,9 +507,30 @@ function extractSingleForceDecksTrial(trial, idx, testObj, resultDefsMap, bodyMa
     keyMetricUnit = 'm/s';
     keyMetricValue = rsi ?? (jh && ct > 0 ? round(jh / 100 / (ct / 1000), 2) : null);
   } else if (category === 'SL_DJ') {
-    const rsiPair = pickPair(findMetric([(h) => h.includes('rsi')]));
-    const ctPair = pickPair(findMetric([(h) => h.includes('contact time') || h.includes('gct')]), 'ms');
-    const jhPair = pickPair(findMetric([(h) => h.includes('jump height')]), 'cm');
+    const rsiEntry = findMetric([
+      (h) => h.includes('rsi') && !h.includes('rsimod') && !h.includes('modified'),
+      (h) => h.includes('reactive strength index'),
+      (h) => h.includes('rsi')
+    ]);
+    const ctEntry = findMetric([
+      (h) => h.includes('contact time') || h.includes('ground contact') || h.includes('gct')
+    ]);
+    const jhEntry = findMetric([
+      (h) => h.includes('jump height') && h.includes('imp-mom'),
+      (h) => h.includes('jump height')
+    ]);
+    const brakingEntry = findMetric([
+      (h) =>
+        h.includes('eccentric braking impulse') ||
+        h.includes('eccentric deceleration impulse') ||
+        h.includes('braking impulse') ||
+        h.includes('eccentric impulse')
+    ]);
+
+    const rsiPair = pickPair(rsiEntry);
+    const ctPair = pickPair(ctEntry, 'ms');
+    const jhPair = pickPair(jhEntry, 'cm');
+    const brakingPair = pickPair(brakingEntry);
 
     testModule = 'DJ_SL';
     if (rsiPair.sx !== null) metrics.sl_dj_rsi_sx = round(rsiPair.sx, 2);
@@ -433,6 +539,25 @@ function extractSingleForceDecksTrial(trial, idx, testObj, resultDefsMap, bodyMa
     if (ctPair.dx !== null) metrics.sl_dj_ct_dx = round(ctPair.dx, 0);
     if (jhPair.sx !== null) metrics.sl_dj_height_sx = round(jhPair.sx, 1);
     if (jhPair.dx !== null) metrics.sl_dj_height_dx = round(jhPair.dx, 1);
+    if (brakingPair.sx !== null) metrics.sl_dj_braking_sx = round(brakingPair.sx, 1);
+    if (brakingPair.dx !== null) metrics.sl_dj_braking_dx = round(brakingPair.dx, 1);
+
+    if (brakingPair.sx !== null || brakingPair.dx !== null) {
+      if (brakingEntry) coreCustomEntries.add(brakingEntry);
+      customMetricsList.push({
+        testType: 'SL_DROP_JUMP',
+        metric_name: brakingEntry?.displayName || 'Eccentric Braking Impulse',
+        vald_code: brakingEntry?.code || '',
+        unit: 'N·s',
+        is_bilateral_lr: true,
+        metric_value: null,
+        metric_value_sx: round(brakingPair.sx, 1),
+        metric_value_dx: round(brakingPair.dx, 1),
+        is_hidden: true,
+        is_visible: false,
+        is_vald: true
+      });
+    }
 
     keyMetricName = 'RSI';
     keyMetricUnit = 'm/s';
@@ -797,11 +922,14 @@ export default async function handler(req, res) {
       return res.status(400).json({ ok: false, error: 'profileId VALD mancante.' });
     }
 
-    const existingSet = new Set(
-      (Array.isArray(body.existingValdTestIds) ? body.existingValdTestIds : []).map((id) =>
-        String(id).trim()
-      )
-    );
+    const forceResync = Boolean(body.forceResync);
+    const existingSet = forceResync
+      ? new Set()
+      : new Set(
+          (Array.isArray(body.existingValdTestIds) ? body.existingValdTestIds : []).map((id) =>
+            String(id).trim()
+          )
+        );
     const bodyMassKg = Number(body.patientBodyMassKg) > 0 ? Number(body.patientBodyMassKg) : 75;
     const modifiedFromUtc = body.modifiedFromUtc || '2020-01-01T00:00:00.000Z';
 
@@ -835,12 +963,19 @@ export default async function handler(req, res) {
         break;
       }
 
-      const newFdTests = fdTests.filter((t) => {
-        const tId = String(t.testId || t.id || '').trim();
-        const tProf = String(t.profileId || t.athleteId || profileId).trim();
-        if (!tId || tProf !== profileId) return false;
-        return !existingSet.has(`forcedecks:${tId}`) && !existingSet.has(tId);
-      });
+      const newFdTests = fdTests
+        .filter((t) => {
+          const tId = String(t.testId || t.id || '').trim();
+          const tProf = String(t.profileId || t.athleteId || profileId).trim();
+          if (!tId || tProf !== profileId) return false;
+          if (forceResync) return true;
+          return !existingSet.has(`forcedecks:${tId}`) && !existingSet.has(tId);
+        })
+        .sort((a, b) =>
+          String(b.recordedDateUtc || b.recordedUTC || b.modifiedDateUtc || '').localeCompare(
+            String(a.recordedDateUtc || a.recordedUTC || a.modifiedDateUtc || '')
+          )
+        );
 
       for (const fdTest of newFdTests.slice(0, 30)) {
         const testId = String(fdTest.testId || fdTest.id).trim();
@@ -896,12 +1031,19 @@ export default async function handler(req, res) {
         break;
       }
 
-      const newDyTests = dyTests.filter((t) => {
-        const tId = String(t.testId || t.id || '').trim();
-        const tAth = String(t.athleteId || t.profileId || profileId).trim();
-        if (!tId || tAth !== profileId) return false;
-        return !existingSet.has(`dynamo:${tId}`) && !existingSet.has(tId);
-      });
+      const newDyTests = dyTests
+        .filter((t) => {
+          const tId = String(t.testId || t.id || '').trim();
+          const tAth = String(t.athleteId || t.profileId || profileId).trim();
+          if (!tId || tAth !== profileId) return false;
+          if (forceResync) return true;
+          return !existingSet.has(`dynamo:${tId}`) && !existingSet.has(tId);
+        })
+        .sort((a, b) =>
+          String(b.recordedDateUtc || b.testStartUtc || b.modifiedDateUtc || '').localeCompare(
+            String(a.recordedDateUtc || a.testStartUtc || a.modifiedDateUtc || '')
+          )
+        );
 
       for (const dyTest of newDyTests.slice(0, 30)) {
         let fullTest = dyTest;

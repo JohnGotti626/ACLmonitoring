@@ -92,7 +92,11 @@ const CATEGORY_RAW_FIELDS = {
     'sl_dj_height_sx',
     'slDjHeightSX',
     'sl_dj_height_dx',
-    'slDjHeightDX'
+    'slDjHeightDX',
+    'sl_dj_braking_sx',
+    'slDjBrakingSX',
+    'sl_dj_braking_dx',
+    'slDjBrakingDX'
   ],
   ISO_QUAD: ['iso_leg_ext_sx', 'quadSano', 'iso_leg_ext_dx', 'quadOp'],
   ISO_CURL: ['iso_leg_curl_sx', 'flexSano', 'iso_leg_curl_dx', 'flexOp']
@@ -341,6 +345,119 @@ export function collectExistingValdTestIds(patient) {
   return Array.from(set);
 }
 
+function normalizeForceDecksLimbToken(rawLimb) {
+  const s = String(rawLimb || '').trim().toLowerCase();
+  if (s.startsWith('l') || s === 'sx' || s.includes('left')) return 'SX';
+  if (s.startsWith('r') || s === 'dx' || s.includes('right')) return 'DX';
+  if (s.includes('asym')) return 'ASYM';
+  return 'TRIAL';
+}
+
+export function classifyForceDecksTest(testObj, trial = null) {
+  const rawType = [
+    testObj?.testType,
+    testObj?.testTypeName,
+    testObj?.name,
+    testObj?.abbreviation,
+    testObj?.testAbbreviation,
+    testObj?.type
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase()
+    .trim();
+
+  const explicitLimb = normalizeForceDecksLimbToken(
+    trial?.limb ||
+      trial?.side ||
+      trial?.laterality ||
+      testObj?.limb ||
+      testObj?.side ||
+      testObj?.laterality ||
+      testObj?.testLimb
+  );
+  const hasExplicitSide = explicitLimb === 'SX' || explicitLimb === 'DX';
+
+  const activeSides = new Set();
+  if (Array.isArray(trial?.results)) {
+    trial.results.forEach((r) => {
+      const l = normalizeForceDecksLimbToken(r?.limb || r?.side || r?.laterality);
+      if (l === 'SX' || l === 'DX') activeSides.add(l);
+    });
+  }
+  const hasUnilateralMeta = hasExplicitSide || activeSides.size === 1;
+
+  const hasSingleLegText =
+    rawType.includes('single leg') ||
+    rawType.includes('unilateral') ||
+    rawType.includes('- sl') ||
+    rawType.includes('sl-') ||
+    /\bsl\b/.test(rawType) ||
+    rawType.includes('sldj') ||
+    rawType.includes('slcmj');
+
+  const hasDropKeyword =
+    rawType.includes('drop jump') ||
+    rawType.includes('dropjump') ||
+    rawType.includes('sldj') ||
+    /\bdj\b/.test(rawType);
+  const isExplicitSlDj =
+    rawType.includes('sldj') ||
+    rawType.includes('single leg drop') ||
+    rawType.includes('drop jump single') ||
+    rawType.includes('drop jump - sl') ||
+    rawType.includes('unilateral drop');
+
+  if (isExplicitSlDj || (hasDropKeyword && (hasSingleLegText || hasUnilateralMeta))) {
+    return 'SL_DJ';
+  }
+
+  if (hasDropKeyword) {
+    return 'DJ_BILATERALE';
+  }
+
+  const hasCmjKeyword = rawType.includes('cmj') || rawType.includes('countermovement');
+  const isExplicitSlCmj =
+    rawType.includes('slcmj') ||
+    rawType.includes('single leg cmj') ||
+    rawType.includes('cmj single') ||
+    rawType.includes('cmj - sl') ||
+    rawType.includes('unilateral cmj');
+
+  if (isExplicitSlCmj || (hasCmjKeyword && (hasSingleLegText || hasUnilateralMeta))) {
+    return 'SL_CMJ';
+  }
+
+  if (hasCmjKeyword) {
+    return 'CMJ_BILATERALE';
+  }
+
+  if (
+    rawType.includes('iso') ||
+    rawType.includes('knee') ||
+    rawType.includes('quad') ||
+    rawType.includes('hamstring') ||
+    rawType.includes('curl') ||
+    rawType.includes('nord') ||
+    rawType.includes('90:20') ||
+    rawType.includes('adduct') ||
+    rawType.includes('imtp')
+  ) {
+    if (
+      rawType.includes('ham') ||
+      rawType.includes('curl') ||
+      rawType.includes('flex') ||
+      rawType.includes('nord') ||
+      rawType.includes('prone')
+    ) {
+      return 'ISO_CURL';
+    }
+    return 'ISO_QUAD';
+  }
+
+  return null;
+}
+
 function recordImportedValdTestIds(patientId, newIds = []) {
   if (!patientId || !Array.isArray(newIds) || newIds.length === 0) return;
   try {
@@ -349,6 +466,69 @@ function recordImportedValdTestIds(patientId, newIds = []) {
     const prev = raw ? JSON.parse(raw) : [];
     const merged = Array.from(new Set([...(Array.isArray(prev) ? prev : []), ...newIds]));
     localStorage.setItem(key, JSON.stringify(merged));
+  } catch (_) {}
+}
+
+export function clearPatientValdCache(patientId) {
+  if (!patientId) return;
+  try {
+    localStorage.removeItem(`acl_vald_imported_ids_v1_${patientId}`);
+  } catch (_) {}
+}
+
+export function extractValdTestIdsFromSession(sess) {
+  if (!sess || typeof sess !== 'object') return [];
+  const ids = new Set();
+  if (sess.vald_test_id) {
+    String(sess.vald_test_id)
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .forEach((id) => ids.add(id));
+  }
+  if (Array.isArray(sess.vald_test_ids)) {
+    sess.vald_test_ids.forEach((id) => {
+      if (id) ids.add(String(id).trim());
+    });
+  }
+  if (sess.vald_trial_groups && typeof sess.vald_trial_groups === 'object') {
+    Object.values(sess.vald_trial_groups).forEach((grp) => {
+      if (Array.isArray(grp?.trials)) {
+        grp.trials.forEach((tr) => {
+          if (tr?.valdTestId) ids.add(String(tr.valdTestId).trim());
+        });
+      }
+    });
+  }
+  return Array.from(ids);
+}
+
+export function removeValdTestIdsFromCache(patientId, sessionsOrIds = []) {
+  if (!patientId) return;
+  const arr = Array.isArray(sessionsOrIds) ? sessionsOrIds : [sessionsOrIds];
+  const idsToRemove = new Set();
+  arr.forEach((item) => {
+    if (!item) return;
+    const rawList = typeof item === 'string' ? [item] : extractValdTestIdsFromSession(item);
+    rawList.forEach((id) => {
+      const clean = String(id).trim();
+      if (!clean) return;
+      idsToRemove.add(clean);
+      const bare = clean.replace(/^(forcedecks|dynamo):/i, '');
+      idsToRemove.add(bare);
+      idsToRemove.add(`forcedecks:${bare}`);
+      idsToRemove.add(`dynamo:${bare}`);
+    });
+  });
+  if (idsToRemove.size === 0) return;
+
+  try {
+    const key = `acl_vald_imported_ids_v1_${patientId}`;
+    const raw = localStorage.getItem(key);
+    const prev = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(prev)) return;
+    const filtered = prev.filter((id) => !idsToRemove.has(String(id).trim()));
+    localStorage.setItem(key, JSON.stringify(filtered));
   } catch (_) {}
 }
 
@@ -1199,14 +1379,75 @@ export async function recalculateAllPatientValdSessions(patient, testsList, newM
   return sorted;
 }
 
-export async function syncValdTestsForPatient({ patient, valdProfileId, calcMode }) {
+function stripEmptyOrMigratedValdCategory(sess, catToStrip, incomingIdsSet, patientId, operatedLimb, athleteVisMap) {
+  const existingGroup = sess?.vald_trial_groups?.[catToStrip];
+  if (!existingGroup || !Array.isArray(existingGroup.trials)) return { changed: false, session: sess };
+
+  const remainingTrials = existingGroup.trials.filter((tr) => {
+    const tid = String(tr?.valdTestId || '').trim();
+    const bare = tid.replace(/^(forcedecks|dynamo):/i, '');
+    return !incomingIdsSet.has(tid) && !incomingIdsSet.has(bare);
+  });
+
+  if (remainingTrials.length === existingGroup.trials.length) {
+    return { changed: false, session: sess };
+  }
+
+  if (remainingTrials.length > 0) {
+    const refreshed = applyValdGroupToSession(
+      sess,
+      { ...existingGroup, trials: remainingTrials },
+      patientId,
+      operatedLimb,
+      athleteVisMap
+    );
+    return { changed: true, session: refreshed };
+  }
+
+  const nextSess = { ...sess };
+  (CATEGORY_RAW_FIELDS[catToStrip] || []).forEach((fk) => {
+    nextSess[fk] = null;
+  });
+
+  const nextGroups = { ...(sess.vald_trial_groups || {}) };
+  delete nextGroups[catToStrip];
+  nextSess.vald_trial_groups = nextGroups;
+
+  const customKey = VALD_CATEGORY_META[catToStrip]?.customKey;
+  if (customKey && nextSess.custom_metrics?.[customKey]) {
+    const nextCustom = { ...nextSess.custom_metrics };
+    const nonValdOnly = nextCustom[customKey].filter((m) => !m?.is_vald);
+    if (nonValdOnly.length > 0) {
+      nextCustom[customKey] = nonValdOnly;
+    } else {
+      delete nextCustom[customKey];
+    }
+    nextSess.custom_metrics = nextCustom;
+  }
+
+  return {
+    changed: true,
+    session: createTestObject(nextSess, patientId || sess.patient_id, sess.num || 1)
+  };
+}
+
+export async function syncValdTestsForPatient({
+  patient,
+  valdProfileId,
+  calcMode,
+  forceResync = false
+}) {
   const profileId = String(valdProfileId || resolvePatientValdProfileId(patient) || '').trim();
   if (!patient?.id || !profileId) {
     return { ok: false, importedCount: 0, error: 'Profilo VALD non abbinato per questo atleta.' };
   }
 
+  if (forceResync) {
+    clearPatientValdCache(patient.id);
+  }
+
   const activeCalcMode = calcMode || getDefaultValdCalcMode();
-  const existingValdTestIds = collectExistingValdTestIds(patient);
+  const existingValdTestIds = forceResync ? [] : collectExistingValdTestIds(patient);
   const bodyMass = Number(patient?.peso_kg ?? patient?.peso) || 75;
   const operatedLimb = resolveOperatedLimb(patient, 'DX');
 
@@ -1215,6 +1456,7 @@ export async function syncValdTestsForPatient({ patient, valdProfileId, calcMode
     body: {
       profileId,
       existingValdTestIds,
+      forceResync: Boolean(forceResync),
       patientBodyMassKg: bodyMass,
       operatedLimb
     }
@@ -1237,6 +1479,9 @@ export async function syncValdTestsForPatient({ patient, valdProfileId, calcMode
   let importedTrialsTotal = 0;
 
   for (const rec of records) {
+    const category = rec.category;
+    if (!category || !VALD_CATEGORY_META[category]) continue;
+
     const incomingIds = Array.isArray(rec.vald_test_ids)
       ? rec.vald_test_ids
       : rec.vald_test_id
@@ -1244,19 +1489,63 @@ export async function syncValdTestsForPatient({ patient, valdProfileId, calcMode
       : [];
     const incomingTrials = Array.isArray(rec.trials) ? rec.trials : [];
     const isoDate = rec.data_valutazione || new Date().toISOString().slice(0, 10);
-    const category = rec.category || 'CMJ_BILATERALE';
 
-    const existingIdsCheck = new Set(
-      workingTests.flatMap((t) => [
-        ...(Array.isArray(t.vald_test_ids) ? t.vald_test_ids : []),
-        ...(t.vald_test_id ? String(t.vald_test_id).split(',').map((s) => s.trim()) : [])
-      ])
-    );
+    const incomingIdTokens = new Set();
+    incomingIds.forEach((id) => {
+      const clean = String(id).trim();
+      if (!clean) return;
+      incomingIdTokens.add(clean);
+      incomingIdTokens.add(clean.replace(/^(forcedecks|dynamo):/i, ''));
+    });
 
-    const freshTrials = incomingTrials.filter(
-      (tr) => !existingIdsCheck.has(tr.valdTestId)
-    );
-    const freshValdIds = incomingIds.filter((id) => !existingIdsCheck.has(id));
+    if (forceResync) {
+      // Rimuove eventuali vecchi tentativi classificati sotto categorie errate (es. SL_DJ importato come CMJ_BILATERALE)
+      workingTests = workingTests.map((sess) => {
+        const groups = sess?.vald_trial_groups;
+        if (!groups || typeof groups !== 'object') return sess;
+        let currentSess = sess;
+        let mutated = false;
+        Object.keys(groups).forEach((otherCat) => {
+          if (otherCat === category) return;
+          const customKeyOther = VALD_CATEGORY_META[otherCat]?.customKey;
+          const otherVisMap = customKeyOther
+            ? collectAthleteValdVisibilityMap(workingTests, customKeyOther)
+            : null;
+          const resStrip = stripEmptyOrMigratedValdCategory(
+            currentSess,
+            otherCat,
+            incomingIdTokens,
+            patient.id,
+            operatedLimb,
+            otherVisMap
+          );
+          if (resStrip.changed) {
+            currentSess = resStrip.session;
+            mutated = true;
+          }
+        });
+        if (mutated) {
+          touchedSessionsMap.set(String(currentSess.id), currentSess);
+        }
+        return currentSess;
+      });
+    }
+
+    const existingIdsCheck = forceResync
+      ? new Set()
+      : new Set(
+          workingTests.flatMap((t) => [
+            ...(Array.isArray(t.vald_test_ids) ? t.vald_test_ids : []),
+            ...(t.vald_test_id ? String(t.vald_test_id).split(',').map((s) => s.trim()) : [])
+          ])
+        );
+
+    const freshTrials = forceResync
+      ? incomingTrials
+      : incomingTrials.filter((tr) => !existingIdsCheck.has(tr.valdTestId));
+    const freshValdIds = forceResync
+      ? incomingIds
+      : incomingIds.filter((id) => !existingIdsCheck.has(id));
     if (freshTrials.length === 0 && freshValdIds.length === 0) continue;
 
     newlyImportedIds.push(...freshValdIds);
@@ -1271,7 +1560,13 @@ export async function syncValdTestsForPatient({ patient, valdProfileId, calcMode
       const existingGroup = targetSess.vald_trial_groups?.[category];
       const mergedTrialsMap = new Map();
       (existingGroup?.trials || []).forEach((tr) => mergedTrialsMap.set(tr.trialId, tr));
-      freshTrials.forEach((tr) => mergedTrialsMap.set(tr.trialId, tr));
+      freshTrials.forEach((tr) => {
+        const prevTrial = mergedTrialsMap.get(tr.trialId);
+        mergedTrialsMap.set(tr.trialId, {
+          ...tr,
+          selected: prevTrial ? prevTrial.selected : tr.selected
+        });
+      });
       const mergedTrials = Array.from(mergedTrialsMap.values()).map((tr, i) => ({
         ...tr,
         trialNumber: i + 1

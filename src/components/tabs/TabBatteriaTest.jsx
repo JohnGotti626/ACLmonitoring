@@ -48,6 +48,7 @@ import {
 } from '../../utils/testUtils';
 import {
   VALD_CALC_MODES,
+  VALD_CATEGORY_META,
   getDefaultValdCalcMode,
   getSessionValdTrialsSummary,
   persistSingleValdSession,
@@ -57,7 +58,8 @@ import {
   collectValdMetricCatalogForTestType,
   fetchTeamSharedValdConfigFromCloud,
   subscribeToTeamSharedValdConfig,
-  setAthleteValdMetricVisibility
+  setAthleteValdMetricVisibility,
+  removeValdTestIdsFromCache
 } from '../../utils/valdSync';
 import { UIErrorBoundary } from '../UIErrorBoundary';
 
@@ -541,6 +543,8 @@ export default function TabBatteriaTest({
   const [valdCalcMode, setValdCalcMode] = useState(() => getDefaultValdCalcMode());
   const [isSyncingVald, setIsSyncingVald] = useState(false);
   const [valdSyncBanner, setValdSyncBanner] = useState('');
+  const [showValdSyncMenu, setShowValdSyncMenu] = useState(false);
+  const valdSyncMenuRef = React.useRef(null);
   const [isRadarExpanded, setIsRadarExpanded] = useState(true);
   const [pinningRadarAlert, setPinningRadarAlert] = useState(false);
   const [radarBannerMsg, setRadarBannerMsg] = useState('');
@@ -771,7 +775,8 @@ export default function TabBatteriaTest({
     [testsHistory, testsHistorySignature, activeSubTab, operatedLimb]
   );
 
-  const handleSyncValdNow = async (isManual = false) => {
+  const handleSyncValdNow = async (isManual = false, forceResync = false) => {
+    setShowValdSyncMenu(false);
     const pidProfile = resolvePatientValdProfileId(patient);
     if (!pidProfile) {
       if (isManual) {
@@ -786,7 +791,8 @@ export default function TabBatteriaTest({
       const res = await syncValdTestsForPatient({
         patient: { ...patient, tests: testsHistory },
         valdProfileId: pidProfile,
-        calcMode: valdCalcMode
+        calcMode: valdCalcMode,
+        forceResync
       });
       if (res.importedCount > 0 && Array.isArray(res.updatedTests)) {
         setTestsHistory(res.updatedTests);
@@ -797,11 +803,15 @@ export default function TabBatteriaTest({
           onSaveTest(res.updatedTests);
         }
         setValdSyncBanner(
-          `+${res.importedCount} sessioni VALD (${res.importedTrialsCount || res.importedCount} tentativi) importate ✓`
+          forceResync
+            ? `Ri-sincronizzazione completa: ${res.importedCount} sessioni (${res.importedTrialsCount || res.importedCount} tentativi) aggiornate ✓`
+            : `+${res.importedCount} sessioni VALD (${res.importedTrialsCount || res.importedCount} tentativi) importate ✓`
         );
-        setTimeout(() => setValdSyncBanner(''), 4000);
+        setTimeout(() => setValdSyncBanner(''), 4500);
       } else if (isManual) {
-        setValdSyncBanner('VALD Hub già aggiornato ✓');
+        setValdSyncBanner(
+          forceResync ? 'Nessun test VALD compatibile trovato per questo profilo.' : 'VALD Hub già aggiornato ✓'
+        );
         setTimeout(() => setValdSyncBanner(''), 3000);
       }
     } catch (err) {
@@ -813,6 +823,17 @@ export default function TabBatteriaTest({
       setIsSyncingVald(false);
     }
   };
+
+  React.useEffect(() => {
+    if (!showValdSyncMenu) return;
+    const handleOutside = (e) => {
+      if (valdSyncMenuRef.current && !valdSyncMenuRef.current.contains(e.target)) {
+        setShowValdSyncMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [showValdSyncMenu]);
 
   const handleGlobalValdCalcModeChange = async (nextMode) => {
     setValdCalcMode(nextMode);
@@ -1011,6 +1032,12 @@ export default function TabBatteriaTest({
       ...(sessionObj.id ? [sessionObj.id] : [])
     ]);
 
+    const deletedSessions = testsHistory.filter((t) => idsToDelete.has(t.id));
+    removeValdTestIdsFromCache(
+      patient?.id,
+      deletedSessions.length > 0 ? deletedSessions : [sessionObj]
+    );
+
     const remaining = testsHistory.filter((t) => !idsToDelete.has(t.id));
     const sortedRemaining = sortTestsByDate(remaining);
 
@@ -1045,6 +1072,32 @@ export default function TabBatteriaTest({
     }
 
     const clearedSession = clearTestModuleFromSession(composite, moduleId, operatedLimb);
+    const matchingValdCats = Object.entries(VALD_CATEGORY_META)
+      .filter(([, meta]) => meta.module === moduleId)
+      .map(([cat]) => cat);
+    if (matchingValdCats.length > 0 && clearedSession.vald_trial_groups) {
+      const nextGroups = { ...clearedSession.vald_trial_groups };
+      const removedIds = [];
+      matchingValdCats.forEach((cat) => {
+        const grp = nextGroups[cat];
+        if (Array.isArray(grp?.trials)) {
+          grp.trials.forEach((tr) => {
+            if (tr?.valdTestId) removedIds.push(tr.valdTestId);
+          });
+        }
+        delete nextGroups[cat];
+      });
+      clearedSession.vald_trial_groups = nextGroups;
+      if (removedIds.length > 0) {
+        removeValdTestIdsFromCache(patient?.id, removedIds);
+        const removedSet = new Set(removedIds);
+        if (Array.isArray(clearedSession.vald_test_ids)) {
+          clearedSession.vald_test_ids = clearedSession.vald_test_ids.filter((id) => !removedSet.has(id));
+          clearedSession.vald_test_id = clearedSession.vald_test_ids.join(',') || null;
+        }
+      }
+    }
+
     const primaryId = sessionObj.id || clearedSession.id;
     const finalCleaned = { ...clearedSession, id: primaryId };
 
@@ -2204,20 +2257,58 @@ export default function TabBatteriaTest({
                     ))}
                   </select>
                   {(valdConnected || linkedValdProfileId) && (
-                    <button
-                      type="button"
-                      disabled={isSyncingVald}
-                      onClick={() => handleSyncValdNow(true)}
-                      title={
-                        linkedValdProfileId
-                          ? 'Scarica automaticamente nuovi test ForceDecks / DynaMo da VALD Hub'
-                          : 'Abbina un profilo VALD in Modifica Anagrafica'
-                      }
-                      className="px-3.5 py-2 bg-emerald-100/80 hover:bg-emerald-200/70 disabled:opacity-60 text-emerald-900 border border-emerald-300/60 font-bold rounded-xl text-xs flex items-center gap-1.5 transition-all cursor-pointer shrink-0 shadow-none"
-                    >
-                      <RefreshCw className={`w-3.5 h-3.5 text-emerald-800 ${isSyncingVald ? 'animate-spin' : ''}`} />
-                      <span>{isSyncingVald ? 'Sincronizzazione...' : 'Sincronizza ora'}</span>
-                    </button>
+                    <div ref={valdSyncMenuRef} className="relative inline-flex items-center">
+                      <button
+                        type="button"
+                        disabled={isSyncingVald}
+                        onClick={() => handleSyncValdNow(true, false)}
+                        title={
+                          linkedValdProfileId
+                            ? 'Scarica automaticamente nuovi test ForceDecks / DynaMo da VALD Hub'
+                            : 'Abbina un profilo VALD in Modifica Anagrafica'
+                        }
+                        className="px-3.5 py-2 bg-emerald-100/80 hover:bg-emerald-200/70 disabled:opacity-60 text-emerald-900 border border-emerald-300/60 font-bold rounded-l-xl text-xs flex items-center gap-1.5 transition-all cursor-pointer shrink-0 shadow-none"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 text-emerald-800 ${isSyncingVald ? 'animate-spin' : ''}`} />
+                        <span>{isSyncingVald ? 'Sincronizzazione...' : 'Sincronizza ora'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isSyncingVald}
+                        onClick={() => setShowValdSyncMenu((prev) => !prev)}
+                        title="Opzioni sincronizzazione VALD Hub"
+                        aria-label="Opzioni sincronizzazione VALD Hub"
+                        className="px-2 py-2 bg-emerald-100/80 hover:bg-emerald-200/70 disabled:opacity-60 text-emerald-900 border border-l-0 border-emerald-300/60 font-bold rounded-r-xl text-xs flex items-center transition-all cursor-pointer shrink-0 shadow-none"
+                      >
+                        <ChevronDown className="w-3.5 h-3.5 text-emerald-800" />
+                      </button>
+
+                      {showValdSyncMenu && (
+                        <div className="absolute right-0 top-full mt-1.5 w-72 bg-white rounded-xl border border-stone-200 shadow-lg z-30 p-1.5 space-y-1">
+                          <button
+                            type="button"
+                            onClick={() => handleSyncValdNow(true, false)}
+                            className="w-full text-left px-3 py-2 rounded-lg hover:bg-emerald-50 text-xs font-bold text-slate-800 flex items-center gap-2 cursor-pointer"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                            <span>Sincronizza solo nuovi test</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleSyncValdNow(true, true)}
+                            className="w-full text-left px-3 py-2 rounded-lg hover:bg-amber-50 text-xs font-bold text-amber-900 flex flex-col gap-0.5 cursor-pointer border border-transparent hover:border-amber-200"
+                          >
+                            <span className="flex items-center gap-2">
+                              <RefreshCw className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                              <span>Forza ri-sincronizzazione completa</span>
+                            </span>
+                            <span className="text-[10px] font-medium text-slate-500 pl-5 leading-snug">
+                              Ignora la cache locale e riclassifica tutti i test VALD senza duplicarli.
+                            </span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   )}
                 </>
               )}
